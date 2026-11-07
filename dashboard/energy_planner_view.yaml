@@ -9,51 +9,98 @@ icon: mdi:robot
 cards:
   # Copied from the home dashboard's Battery tab (the battery chart's green and
   # dashed lines now show the planner instead of PowerSync).
-  - type: custom:power-flow-card-plus
-    entities:
-      battery:
-        entity:
-          consumption: sensor.ps_battery_discharging_power
-          production: sensor.ps_battery_charging_power
-        state_of_charge: sensor.power_sync_battery_level
-      grid:
-        entity:
-          consumption: sensor.ps_grid_import_power
-          production: sensor.ps_grid_export_power
-      solar:
-        entity: sensor.power_sync_solar_power
-      home:
-        secondary_info: {}
-        icon: ""
-        entity: sensor.power_sync_home_load
-        subtract_individual: true
-      fossil_fuel_percentage:
-        secondary_info: {}
-      individual:
-        - entity: sensor.ev_charging_power
-          name: Mini
-          icon: mdi:car-electric
-          display_zero_tolerance: 0
-          display_zero: true
-          secondary_info:
-            entity: sensor.wmw52ga0507r62550_battery_hv_state_of_charge
-            unit_of_measurement: "%"
-            decimals: 0
+  # The car and its line only show while the car is plugged in or charging.
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.charger_status_connector
+        state_not: [Available, unavailable, unknown]
+    card:
+      type: custom:power-flow-card-plus
+      entities:
+        battery:
+          entity:
+            consumption: sensor.ps_battery_discharging_power
+            production: sensor.ps_battery_charging_power
+          state_of_charge: sensor.power_sync_battery_level
+        grid:
+          entity:
+            consumption: sensor.ps_grid_import_power
+            production: sensor.ps_grid_export_power
+        solar:
+          entity: sensor.power_sync_solar_power
+        home:
+          secondary_info: {}
+          icon: ""
+          entity: sensor.power_sync_home_load
+          subtract_individual: true
+        fossil_fuel_percentage:
+          secondary_info: {}
+        individual:
+          - entity: sensor.ev_charging_power
+            name: Mini
+            icon: mdi:car-electric
+            display_zero_tolerance: 0
             display_zero: true
-    clickable_entities: true
-    display_zero_lines:
-      mode: transparency
-      transparency: 90
-      grey_color: [189, 189, 189]
-    use_new_flow_rate_model: true
-    min_flow_rate: 0.75
-    max_flow_rate: 6
-    max_expected_power: 2000
-    min_expected_power: 0.01
-    transparency_zero_lines: 0
-    kilo_threshold: 1000
-    base_decimals: 0
-    kilo_decimals: 1
+            secondary_info:
+              entity: sensor.wmw52ga0507r62550_battery_hv_state_of_charge
+              unit_of_measurement: "%"
+              decimals: 0
+              display_zero: true
+      clickable_entities: true
+      display_zero_lines:
+        mode: transparency
+        transparency: 90
+        grey_color: [189, 189, 189]
+      use_new_flow_rate_model: true
+      min_flow_rate: 0.75
+      max_flow_rate: 6
+      max_expected_power: 2000
+      min_expected_power: 0.01
+      transparency_zero_lines: 0
+      kilo_threshold: 1000
+      base_decimals: 0
+      kilo_decimals: 1
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.charger_status_connector
+        state: [Available, unavailable, unknown]
+    card:
+      type: custom:power-flow-card-plus
+      entities:
+        battery:
+          entity:
+            consumption: sensor.ps_battery_discharging_power
+            production: sensor.ps_battery_charging_power
+          state_of_charge: sensor.power_sync_battery_level
+        grid:
+          entity:
+            consumption: sensor.ps_grid_import_power
+            production: sensor.ps_grid_export_power
+        solar:
+          entity: sensor.power_sync_solar_power
+        home:
+          secondary_info: {}
+          icon: ""
+          entity: sensor.power_sync_home_load
+          subtract_individual: true
+        fossil_fuel_percentage:
+          secondary_info: {}
+      clickable_entities: true
+      display_zero_lines:
+        mode: transparency
+        transparency: 90
+        grey_color: [189, 189, 189]
+      use_new_flow_rate_model: true
+      min_flow_rate: 0.75
+      max_flow_rate: 6
+      max_expected_power: 2000
+      min_expected_power: 0.01
+      transparency_zero_lines: 0
+      kilo_threshold: 1000
+      base_decimals: 0
+      kilo_decimals: 1
   - type: custom:apexcharts-card
     graph_span: "10h"
     span:
