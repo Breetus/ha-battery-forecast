@@ -283,3 +283,18 @@ def test_a_running_force_keeps_its_power_for_a_while():
     assert decide_battery(_step("charge", 10.0), state, recent, NOW).commands == []
     older = LastCommand("charge", 2.5, NOW - timedelta(minutes=12))
     assert decide_battery(_step("charge", 10.0), state, older, NOW).commands[0].data["power_w"] == 10000
+
+
+def test_a_sale_clears_a_hold_s_leftover_discharge_cap():
+    # The EV hold left the discharge limit at 10 W; a forced discharge doesn't lift it.
+    state = BatteryState("normal", None, False, False, soc_pct=100, discharge_cap_kw=0.01)
+    d = decide_battery(_step("discharge", 10.0), state, None, NOW)
+    assert [c.service for c in d.commands] == ["restore_normal", "force_discharge"]
+    # Already selling through the cap: clear it and sell again.
+    last = LastCommand("discharge", 10.0, NOW - timedelta(minutes=5))
+    state = BatteryState("force_discharge", 25, False, False, soc_pct=100, discharge_cap_kw=0.01)
+    d = decide_battery(_step("discharge", 10.0), state, last, NOW)
+    assert [c.service for c in d.commands] == ["restore_normal", "force_discharge"]
+    # A normal cap leaves the running sale alone.
+    state = BatteryState("force_discharge", 25, False, False, soc_pct=90, discharge_cap_kw=10.0)
+    assert decide_battery(_step("discharge", 10.0), state, last, NOW).commands == []

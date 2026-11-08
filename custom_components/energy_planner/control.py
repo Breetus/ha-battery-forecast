@@ -36,6 +36,8 @@ RESERVE_RELEASE_PCT = 2.0
 # Ignore power changes smaller than this, so the inverter isn't re-commanded
 # for every small change in the plan.
 POWER_DEADBAND_KW = 1.0
+# A discharge limit below this is a hold's leftover cap, cleared before a sale.
+LOW_DISCHARGE_CAP_KW = 1.0
 # Keep a running force's power level at least this long before changing it.
 POWER_HOLD_MINUTES = 10
 # Spare solar must beat the planned charge by this much to switch to normal,
@@ -71,6 +73,9 @@ class BatteryState:
     external: bool = False
     # Live solar left after the house and the car (kW), None when unknown.
     spare_kw: float | None = None
+    # The inverter's discharge limit (kW). A hold leaves it at 10 W, and a
+    # forced discharge doesn't lift it.
+    discharge_cap_kw: float | None = None
 
 
 @dataclass
@@ -225,6 +230,18 @@ def decide_battery(step: Step, state: BatteryState, last: LastCommand | None, no
     if last is not None and last.mode == mode and now - last.issued_at < timedelta(minutes=POWER_HOLD_MINUTES):
         same_power = True
     running = current == target and (mode == MODE_HOLD or same_power)
+    capped = (
+        mode == MODE_DISCHARGE and state.discharge_cap_kw is not None and state.discharge_cap_kw < LOW_DISCHARGE_CAP_KW
+    )
+    if running and capped and not pending:
+        # A sale running through a hold's leftover 10 W cap sells nothing.
+        return BatteryDecision(
+            [Command("restore_normal"), Command("force_discharge", {"duration": str(COMMAND_MINUTES), "power_w": int(power * 1000)})],
+            f"{label} (clearing a leftover discharge cap)",
+            mode=mode,
+            power_kw=power,
+            target=mode,
+        )
     remaining = state.remaining_minutes
     if running and (remaining is None or remaining > REFRESH_BELOW_MINUTES):
         return BatteryDecision([], label, target=mode, power_kw=power)
@@ -238,7 +255,7 @@ def decide_battery(step: Step, state: BatteryState, last: LastCommand | None, no
     else:
         cmd = Command("force_discharge", {"duration": str(COMMAND_MINUTES), "power_w": int(power * 1000)})
     commands = [cmd]
-    if current in (PS_NORMAL, None) and state.ems_forced and not state.external:
+    if (current in (PS_NORMAL, None) and state.ems_forced and not state.external) or capped:
         # PowerSync remembers the inverter's mode at the start of a force and
         # goes back to it afterwards. Starting from a leftover forced mode (for
         # example after a restart mid-sale), it would "restore" the inverter to

@@ -785,6 +785,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ems_forced=self._ems_forced(),
             external=self._external_control(now),
             spare_kw=self._battery_spare_kw(),
+            discharge_cap_kw=_num(self._diag_attr("discharge_rate_limit_kw")),
             expired=_expired(mode_state, now),
         )
         decision = decide_battery(step, state, self._last_battery, now)
