@@ -130,13 +130,13 @@ cards:
         type: line
         color: red
         stroke_width: 2
-        name: Buy Price Forecast
+        name: Buy Price Forecast (Amber predicted, as the plan uses)
         unit: c/kWh
         data_generator: |
           const forecasts = entity.attributes.forecasts;
           const result = forecasts.map(e => [
             new Date(e.start_time).getTime(),
-            parseFloat(e.per_kwh || 0) * 100
+            parseFloat(e.advanced_price_predicted ?? e.per_kwh ?? 0) * 100
           ]);
           return result;
         show:
@@ -152,7 +152,7 @@ cards:
           const forecasts = entity.attributes.forecasts;
           const result = forecasts.map(e => [
             new Date(e.start_time).getTime(),
-            parseFloat(e.per_kwh || 0) * 100
+            parseFloat(e.advanced_price_predicted ?? e.per_kwh ?? 0) * 100
           ]);
           return result;
         show:
