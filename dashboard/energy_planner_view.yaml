@@ -102,9 +102,9 @@ cards:
       base_decimals: 0
       kilo_decimals: 1
   - type: custom:apexcharts-card
-    graph_span: "10h"
+    graph_span: "44h"  # 6 h of actual prices, then the whole ~38 h forecast
     span:
-      offset: "+5h"
+      offset: "+38h"
     header:
       show: true
       title: Price
