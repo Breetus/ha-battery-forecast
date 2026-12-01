@@ -125,35 +125,37 @@ cards:
         decimals: 0
         opposite: false
     series:
-      - entity: sensor.amber_express_home_general_price
+      - entity: sensor.energy_planner_plan_now
         yaxis_id: first
         type: line
+        curve: stepline
         color: red
         stroke_width: 2
         name: Buy Price Forecast
         unit: c/kWh
         data_generator: |
-          // Amber Express "forecast": interval start + $/kWh (Amber's advanced
-          // predicted price, the same figures the plan uses).
-          return (entity.attributes.forecast || []).map(e => [
-            new Date(e.time).getTime(),
-            parseFloat(e.value ?? 0) * 100
+          // The plan's own half-hourly prices: Amber's forecast as far as
+          // PowerSync fetches it (~38 h), further than Amber Express's ~23 h.
+          return (entity.attributes.steps || []).map(s => [
+            new Date(s.start).getTime(),
+            s.import_price * 100
           ]);
         show:
           legend_value: false
           in_header: false
-      - entity: sensor.amber_express_home_feed_in_price
+      - entity: sensor.energy_planner_plan_now
         yaxis_id: first
         type: line
+        curve: stepline
         stroke_width: 2
         name: FIT Forecast
         unit: c/kWh
         data_generator: |
-          // Amber Express "forecast": interval start + $/kWh (Amber's advanced
-          // predicted price, the same figures the plan uses).
-          return (entity.attributes.forecast || []).map(e => [
-            new Date(e.time).getTime(),
-            parseFloat(e.value ?? 0) * 100
+          // The plan's own half-hourly prices: Amber's forecast as far as
+          // PowerSync fetches it (~38 h), further than Amber Express's ~23 h.
+          return (entity.attributes.steps || []).map(s => [
+            new Date(s.start).getTime(),
+            s.export_price * 100
           ]);
         show:
           legend_value: false
