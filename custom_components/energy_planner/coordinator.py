@@ -96,6 +96,10 @@ FORCE_STOP_CMD = 0xCC
 # from that moment. Anything else forced it (Amber SmartShift, for one): the
 # planner leaves that alone and only alerts when it clashes with the plan.
 RESTORE_GLITCH_SECONDS = 600
+# A Home Assistant restart loses the record of PowerSync's forces, so an
+# inverter found forced (while PowerSync shows normal or a hold) this soon
+# after the planner starts counts as a restore gone wrong too, and is put back.
+STARTUP_GLITCH_SECONDS = 240
 EXTERNAL_DEBOUNCE_SECONDS = 60
 EXTERNAL_ALERT_AFTER = timedelta(minutes=5)
 # Today's cost: longer gaps between samples (a restart) count only this long.
@@ -147,6 +151,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cost_sampled: datetime | None = None
         self._export_limit_stuck = False
         self._force_ended_at: datetime | None = None
+        self._started_at = dt_util.utcnow()
 
     # ----- configuration -------------------------------------------------
 
@@ -509,11 +514,19 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return True, (now - since).total_seconds()
 
     def _restore_glitch(self, now: datetime) -> bool:
-        """True when the inverter has been forced since one of PowerSync's forces ended, a short while ago."""
+        """True when the inverter has been forced since one of PowerSync's forces ended, or since startup, a short while ago."""
+        if self._forced_since is None:
+            return False
+        # Forced since just after a restart, which cut a force short or lost
+        # the mode PowerSync should restore.
+        if (
+            self._forced_since <= self._started_at + timedelta(seconds=STARTUP_GLITCH_SECONDS)
+            and (now - self._started_at).total_seconds() <= RESTORE_GLITCH_SECONDS + STARTUP_GLITCH_SECONDS
+        ):
+            return True
         ended = self._force_ended_at
         return (
             ended is not None
-            and self._forced_since is not None
             and self._forced_since <= ended + timedelta(seconds=90)
             and (now - ended).total_seconds() <= RESTORE_GLITCH_SECONDS
         )

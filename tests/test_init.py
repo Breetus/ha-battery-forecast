@@ -530,3 +530,24 @@ async def test_counts_todays_grid_cost(hass, freezer):
     freezer.tick(timedelta(hours=1))
     await coordinator._add_cost()  # a long gap counts only 2 minutes
     assert abs(coordinator.cost_today - start - (0.02 - 8 * 120 / 3600 * 0.25)) < 1e-9
+
+
+async def test_puts_back_an_inverter_found_forced_after_a_restart(hass, freezer):
+    """A restart mid-force: PowerSync shows normal but the inverter is still forced."""
+    from custom_components.energy_planner.planner import Plan, Step
+
+    hass.states.async_set("sensor.power_sync_battery_mode", "normal")
+    _forced_diag(hass)
+    entry, calls = await _setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    step = Step(dt_util.now(), 0.5, "normal", 0, 0, 0.0, 0, 0.0, 1.0, 0.20, 0.10, -1.0, 50, None)
+    coordinator.data["plan"] = Plan([step], 0, None, None, None)
+    coordinator.settings["mode"] = "Auto"
+    calls["restore_normal"].clear()
+    await coordinator._tick()
+    assert not calls["restore_normal"]
+    freezer.tick(timedelta(seconds=160))
+    await coordinator._tick()
+    await hass.async_block_till_done()
+    assert len(calls["restore_normal"]) == 1
+    assert "external" not in coordinator._watchdog.incidents
