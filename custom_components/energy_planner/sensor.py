@@ -1,6 +1,8 @@
 """What the planner is doing and what it expects."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import callback
@@ -135,6 +137,10 @@ class PeakSocSensor(PlannerEntity, SensorEntity):
         return getattr(result, self._field, None) if result else None
 
 
+# The plan looks ~38 h ahead; its cost sensor reports only the near part.
+PLAN_COST_HOURS = 12
+
+
 class CostSensor(PlannerEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_native_unit_of_measurement = "AUD"
@@ -143,17 +149,33 @@ class CostSensor(PlannerEntity, SensorEntity):
     def __init__(self, c):
         super().__init__(c, "plan_cost", "Plan cost")
 
+    def _window(self):
+        """Steps that start within the next PLAN_COST_HOURS (the plan itself runs ~38 h)."""
+        result = (self.coordinator.data or {}).get("plan")
+        if not result or not result.steps:
+            return result, []
+        end = result.steps[0].start + timedelta(hours=PLAN_COST_HOURS)
+        return result, [s for s in result.steps if s.start < end]
+
     @property
     def native_value(self):
-        result = (self.coordinator.data or {}).get("plan")
-        return result.total_cost if result else None
+        result, steps = self._window()
+        if not result:
+            return None
+        return round(sum(s.cost for s in steps), 2)
 
     @property
     def extra_state_attributes(self):
-        result = (self.coordinator.data or {}).get("plan")
-        if not result or not result.steps:
+        result, steps = self._window()
+        if not steps:
             return {}
-        return {"horizon_end": (result.steps[-1].start).isoformat(), "note": "Expected net grid cost over the plan, after battery wear"}
+        return {
+            "hours": PLAN_COST_HOURS,
+            "window_end": (steps[0].start + timedelta(hours=PLAN_COST_HOURS)).isoformat(),
+            "whole_plan_cost": result.total_cost,
+            "horizon_end": (result.steps[-1].start).isoformat(),
+            "note": f"Expected net grid cost over the next {PLAN_COST_HOURS} h of the plan, after battery wear",
+        }
 
 
 class CostTodaySensor(PlannerEntity, SensorEntity):

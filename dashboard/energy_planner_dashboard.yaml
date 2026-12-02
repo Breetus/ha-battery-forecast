@@ -291,7 +291,7 @@ views:
           - entity: sensor.energy_planner_cost_today
             name: Cost today so far
           - entity: sensor.energy_planner_plan_cost
-            name: Plan cost (rest of plan)
+            name: Plan cost (next 12 h)
       - type: entities
         title: Preferences
         entities:
@@ -313,7 +313,7 @@ views:
         header:
           show: true
           title: Plan
-        graph_span: 36h
+        graph_span: 12h  # the next 12 h of the plan (it plans ~38 h ahead)
         span:
           start: minute
         yaxis:

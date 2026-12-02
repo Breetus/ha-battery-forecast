@@ -211,7 +211,7 @@ leaves the charger alone until the car is unplugged.
 | `sensor.energy_planner_plan_now` | Current step; the whole plan is in the `steps` attribute |
 | `sensor.energy_planner_next_change` | The next planned change and when |
 | `sensor.energy_planner_battery_at_peak`, `sensor.energy_planner_ev_at_peak` | Expected % when the peak starts |
-| `sensor.energy_planner_plan_cost` | Expected net grid cost over the plan |
+| `sensor.energy_planner_plan_cost` | Expected net grid cost over the next 12 h of the plan (`whole_plan_cost` attribute: the whole ~38 h plan) |
 | `sensor.energy_planner_battery_while_planner_charges` | The battery SoC, only while the planner is force charging (unavailable otherwise), for the green line on the battery chart |
 
 `dashboard/energy_planner_view.yaml` is a ready-made dashboard view (the chart
