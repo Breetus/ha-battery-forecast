@@ -551,3 +551,28 @@ async def test_puts_back_an_inverter_found_forced_after_a_restart(hass, freezer)
     await hass.async_block_till_done()
     assert len(calls["restore_normal"]) == 1
     assert "external" not in coordinator._watchdog.incidents
+
+
+async def test_alerts_when_the_car_is_plugged_in_but_the_charger_is_offline(hass, freezer):
+    from custom_components.energy_planner.planner import Plan, Step
+
+    entry, _ = await _setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    step = Step(dt_util.now(), 0.5, "normal", 0, 0, 0.0, 0, 0.0, 1.0, 0.20, 0.10, -1.0, 50, None)
+    hass.states.async_set("sensor.wmw52ga0507r62550_charging_port_plug_state", "CONNECTED")
+    hass.states.async_set("sensor.charger_status_connector", "unavailable")
+    await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
+    assert "charger_offline" in coordinator._watchdog.incidents
+    assert not coordinator._watchdog.blocked()  # gives the wallbox time to reconnect
+    freezer.tick(timedelta(minutes=11))
+    await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
+    assert "wallbox" in coordinator._watchdog.blocked()[0]
+    # Back online: the alert clears.
+    hass.states.async_set("sensor.charger_status_connector", "Preparing")
+    await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
+    assert "charger_offline" not in coordinator._watchdog.incidents
+    # Car unplugged with the charger offline: nothing to say.
+    hass.states.async_set("sensor.charger_status_connector", "unavailable")
+    hass.states.async_set("sensor.wmw52ga0507r62550_charging_port_plug_state", "DISCONNECTED")
+    await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
+    assert "charger_offline" not in coordinator._watchdog.incidents

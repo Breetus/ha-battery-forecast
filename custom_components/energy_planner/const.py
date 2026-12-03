@@ -19,6 +19,7 @@ CONF_EV_LIMIT = "ev_limit_entity"
 CONF_CHARGER_SWITCH = "charger_switch_entity"
 CONF_CHARGER_CURRENT = "charger_current_entity"
 CONF_CHARGER_STATUS = "charger_status_entity"
+CONF_EV_PLUG = "ev_plug_entity"
 CONF_HOUSE_HOLD = "house_hold_entity"
 CONF_PRICE_ENTITY = "price_forecast_entity"
 CONF_NOTIFY = "notify_service"
@@ -43,6 +44,8 @@ DEFAULTS = {
     CONF_CHARGER_SWITCH: "switch.charger_charge_control",
     CONF_CHARGER_CURRENT: "number.charger_maximum_current",
     CONF_CHARGER_STATUS: "sensor.charger_status_connector",
+    # The car's own plug sensor (CarData): CONNECTED while the cable is in.
+    CONF_EV_PLUG: "sensor.wmw52ga0507r62550_charging_port_plug_state",
     CONF_HOUSE_HOLD: "input_boolean.ev_grid_only_hold_active",
     CONF_NOTIFY: "notify.mobile_app_poco_x3_gt",
     CONF_PRICE_ENTITY: "sensor.amber_express_home_general_price",

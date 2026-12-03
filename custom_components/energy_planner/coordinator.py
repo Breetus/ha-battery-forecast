@@ -26,6 +26,7 @@ from .const import (
     CONF_CHARGER_CURRENT,
     CONF_CHARGER_MAX_A,
     CONF_CHARGER_STATUS,
+    CONF_EV_PLUG,
     CONF_CHARGER_SWITCH,
     CONF_CHARGER_VOLTAGE,
     CONF_EV_LIMIT,
@@ -102,6 +103,8 @@ RESTORE_GLITCH_SECONDS = 600
 STARTUP_GLITCH_SECONDS = 240
 EXTERNAL_DEBOUNCE_SECONDS = 60
 EXTERNAL_ALERT_AFTER = timedelta(minutes=5)
+# The wallbox takes a minute or two to reconnect after a restart.
+CHARGER_OFFLINE_ALERT_AFTER = timedelta(minutes=10)
 # Today's cost: longer gaps between samples (a restart) count only this long.
 COST_MAX_GAP_SECONDS = 120
 # An export limit under 1 kW with feed-in at or above 0c counts as stuck after this.
@@ -644,6 +647,21 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state = self.hass.states.get(self.conf(CONF_CHARGER_STATUS) or "")
         return state is not None and state.state in PLUGGED_STATES
 
+    def _charger_offline_with_car(self) -> str | None:
+        """A problem message when the car says it's plugged in but the wallbox isn't talking to HA."""
+        plug = self.hass.states.get(self.conf(CONF_EV_PLUG) or "")
+        if plug is None or str(plug.state).upper() != "CONNECTED":
+            return None
+        status_id = self.conf(CONF_CHARGER_STATUS) or ""
+        status = self.hass.states.get(status_id)
+        if status is not None and status.state not in ("unavailable", "unknown"):
+            return None
+        return (
+            "The car says it's plugged in, but the wallbox isn't connected to Home Assistant "
+            f"({status_id or 'charger status'} is {'missing' if status is None else status.state}), "
+            "so the planner can't see or charge the car. Power-cycling the wallbox usually brings it back."
+        )
+
     def ev_soc(self) -> float:
         soc = self._float_state(self.conf(CONF_EV_SOC))
         return soc if soc is not None else float(self.settings[SETTING_EV_SOC])
@@ -1029,7 +1047,19 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "Check the car's own charging timer or charge limit."
                 )
 
-        alerts, resolved = self._watchdog.update(now, problems, {"external": EXTERNAL_ALERT_AFTER, "export_limit": timedelta(0)})
+        offline = self._charger_offline_with_car()
+        if offline:
+            problems["charger_offline"] = offline
+
+        alerts, resolved = self._watchdog.update(
+            now,
+            problems,
+            {
+                "external": EXTERNAL_ALERT_AFTER,
+                "export_limit": timedelta(0),
+                "charger_offline": CHARGER_OFFLINE_ALERT_AFTER,
+            },
+        )
         for message in alerts:
             await self._notify(message)
         for message in resolved:
