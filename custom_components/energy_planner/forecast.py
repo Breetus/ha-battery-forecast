@@ -374,3 +374,52 @@ def profile_from_samples(samples: list[tuple[datetime, float]], tz, bins: int = 
         counts[idx] += 1
     overall = sum(sums) / sum(counts) if sum(counts) else default
     return [round(sums[i] / counts[i], 3) if counts[i] else round(overall, 3) for i in range(bins)]
+
+
+# Weather conditions (Home Assistant's standard set) that mean a thunderstorm.
+STORM_CONDITIONS = {"lightning", "lightning-rainy"}
+_STORM_WORDS = re.compile(r"\b(thunder\w*|storms?)\b", re.IGNORECASE)
+# Forecast text fields that some weather integrations (BOM among them) add.
+_TEXT_KEYS = ("short_text", "extended_text", "short_description", "detailed_description", "summary", "description")
+
+
+def storm_days(forecast: list[dict], tz, min_chance: float = 0.0) -> dict:
+    """Local dates whose daily forecast has a thunderstorm, with the reason.
+
+    A day counts when its condition is a thunderstorm one or its forecast text
+    mentions storms or thunder, and its chance of rain (when given) is at
+    least `min_chance` percent.
+    """
+    days = {}
+    for item in forecast or []:
+        when = parse_time(item.get("datetime"))
+        if when is None:
+            continue
+        day = when.astimezone(tz).date()
+        reasons = []
+        condition = str(item.get("condition") or "")
+        if condition in STORM_CONDITIONS:
+            reasons.append(condition)
+        for key in _TEXT_KEYS:
+            text = item.get(key)
+            if isinstance(text, str) and _STORM_WORDS.search(text):
+                reasons.append(text.strip())
+                break
+        if not reasons:
+            continue
+        chance = item.get("precipitation_probability")
+        if chance is not None and min_chance > 0:
+            try:
+                if float(chance) < min_chance:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            reasons.append(f"{float(chance):g}% chance of rain")
+        days.setdefault(day, "; ".join(reasons))
+    return days
+
+
+def mark_storm_slots(slots: list[Slot], days, tz) -> None:
+    """Flag the slots that fall on a storm day (local date)."""
+    for slot in slots:
+        slot.storm = slot.start.astimezone(tz).date() in days

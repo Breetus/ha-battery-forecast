@@ -43,6 +43,7 @@ from .const import (
     CONF_PRICE_ENTITY,
     CONF_SOLAR_ENTITIES,
     CONF_SOLAR_POWER,
+    CONF_WEATHER,
     DEFAULTS,
     DOMAIN,
     MODE_AUTO,
@@ -64,9 +65,15 @@ from .const import (
     SETTING_SELL_FLOOR_FROM,
     SETTING_SELL_FLOOR_UNTIL,
     SETTING_SOLAR_ESTIMATE,
+    SETTING_STORM_MIN_CHANCE,
+    SETTING_STORM_MODE,
+    SETTING_STORM_RESERVE,
     SETTING_WEAR,
     SOLAR_BOTH,
     SOLAR_CAUTIOUS,
+    STORM_AUTO,
+    STORM_OFF,
+    STORM_ON,
     UPDATE_MINUTES,
 )
 from .control import PS_FORCE_CHARGE, PS_FORCE_DISCHARGE, PS_HOLD, PS_MODE_FOR, PS_NORMAL, BatteryState, EvState, LastCommand, decide_battery, decide_ev
@@ -113,6 +120,8 @@ EXPORT_STUCK_AFTER = timedelta(minutes=10)
 # PowerSync still shows it.
 EXPIRED_GRACE_SECONDS = 120
 STORE_VERSION = 1
+# How often the weather entity's daily forecast is read for storms.
+STORM_FORECAST_MINUTES = 30
 
 
 class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -155,6 +164,12 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._export_limit_stuck = False
         self._force_ended_at: datetime | None = None
         self._started_at = dt_util.utcnow()
+        # Daily weather forecast, read every STORM_FORECAST_MINUTES.
+        self._weather_forecast: list[dict] = []
+        self._weather_at: datetime | None = None
+        self._weather_error: str | None = None
+        self._storm_alerted: str | None = None  # local date of the last storm alert
+        self._storm_today = False
 
     # ----- configuration -------------------------------------------------
 
@@ -290,7 +305,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Stop a sale promptly when the battery reaches the selling floor or reserve."""
         soc = _num(getattr(event.data.get("new_state"), "state", None))
         last = self._last_battery
-        stop_at = max(float(self.settings[SETTING_RESERVE]), self._sell_floor_now(dt_util.utcnow()))
+        stop_at = max(self._reserve_now(), self._sell_floor_now(dt_util.utcnow()))
         if soc is not None and last is not None and last.mode == "discharge" and stop_at > 0 and soc <= stop_at:
             self.hass.async_create_task(self.async_request_refresh())
 
@@ -475,6 +490,58 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             limit = min(limit, watts / 1000)
         return limit
 
+    def _reserve_now(self) -> float:
+        """The battery reserve, raised to the storm backup reserve on a storm day."""
+        reserve = float(self.settings[SETTING_RESERVE])
+        if self._storm_today:
+            reserve = max(reserve, float(self.settings[SETTING_STORM_RESERVE]))
+        return reserve
+
+    async def _read_weather(self, now: datetime) -> None:
+        """Refresh the daily weather forecast (for storm days) when it's due."""
+        entity = str(self.conf(CONF_WEATHER) or "")
+        if not entity or self.settings[SETTING_STORM_MODE] != STORM_AUTO:
+            return
+        if self._weather_at is not None and now - self._weather_at < timedelta(minutes=STORM_FORECAST_MINUTES):
+            return
+        self._weather_at = now
+        try:
+            response = await self.hass.services.async_call(
+                "weather", "get_forecasts", {"entity_id": entity, "type": "daily"}, blocking=True, return_response=True
+            )
+        except Exception as err:  # noqa: BLE001 - keep the last forecast and try again later
+            self._weather_error = f"{entity} daily forecast: {err}"
+            _LOGGER.warning("Could not read the daily forecast of %s: %s", entity, err)
+            return
+        forecast = ((response or {}).get(entity) or {}).get("forecast")
+        if not isinstance(forecast, list):
+            self._weather_error = f"{entity} returned no daily forecast"
+            return
+        self._weather_forecast, self._weather_error = forecast, None
+
+    def _storm_days(self, now: datetime, tz) -> dict:
+        """Local dates (with the reason) that count as storm days."""
+        mode = self.settings[SETTING_STORM_MODE]
+        if mode == STORM_OFF:
+            return {}
+        if mode == STORM_ON:
+            return {now.astimezone(tz).date(): "switched on by you"}
+        return fc.storm_days(self._weather_forecast, tz, float(self.settings[SETTING_STORM_MIN_CHANCE]))
+
+    async def _storm_alert(self, now: datetime, tz, days: dict) -> None:
+        """Tell the phone once a day when storm backup starts."""
+        today = now.astimezone(tz).date()
+        if today not in days or self._storm_alerted == today.isoformat():
+            return
+        if self.settings[SETTING_MODE] != MODE_AUTO:
+            return
+        self._storm_alerted = today.isoformat()
+        reserve = float(self.settings[SETTING_STORM_RESERVE])
+        await self._notify(
+            f"Storms forecast today ({days[today]}). No selling to the grid today, and the battery is kept "
+            f"at {reserve:g}% or more as backup for a blackout."
+        )
+
     def _sell_floor_now(self, now: datetime) -> float:
         """The selling floor if its time window covers `now`, else 0."""
         params = Params(
@@ -589,7 +656,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         diag = self.hass.states.get(SUNGROW_DIAGNOSTICS)
         floor = _num(diag.attributes.get("min_soc")) if diag is not None else None
-        if soc <= max(float(self.settings[SETTING_RESERVE]), floor or 0.0) + 3:
+        if soc <= max(self._reserve_now(), floor or 0.0) + 3:
             return None
         grid = self._live_kw(CONF_GRID_POWER)
         sun = self._sun_kw()  # solar minus the house's own use
@@ -682,6 +749,10 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         solar, solar_high = self._solar()
         load = await self._load()
         slots = fc.build_slots(now, imports, exports, solar, load, tz, solar_high=solar_high)
+        await self._read_weather(now)
+        storm_days = self._storm_days(now, tz)
+        self._storm_today = now.astimezone(tz).date() in storm_days
+        fc.mark_storm_slots(slots, storm_days, tz)
         if slots:
             # At a negative feed-in PowerSync throttles the panels, so a low
             # reading then says nothing about the sun.
@@ -700,6 +771,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sell_floor_pct=float(self.settings[SETTING_SELL_FLOOR]),
             sell_floor_from=_hhmm(self.settings[SETTING_SELL_FLOOR_FROM]),
             sell_floor_until=_hhmm(self.settings[SETTING_SELL_FLOOR_UNTIL]),
+            storm_reserve_pct=float(self.settings[SETTING_STORM_RESERVE]),
             battery_target_pct=float(self.settings[SETTING_BATTERY_TARGET]),
             max_charge_kw=max_kw,
             max_discharge_kw=max_kw,
@@ -749,8 +821,14 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._watchdog.clear()
             self._response.reset()
 
+        await self._storm_alert(now, tz, storm_days)
         self._schedule_boundary(slots)
         return {
+            "storm_now": self._storm_today,
+            "storm_days": {d.isoformat(): why for d, why in sorted(storm_days.items())},
+            "storm_reserve_pct": float(self.settings[SETTING_STORM_RESERVE]),
+            "storm_source": self.conf(CONF_WEATHER),
+            "storm_error": self._weather_error,
             "updated": now,
             "plan": result,
             "params": params,
@@ -810,8 +888,9 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             house_hold_active=hold is not None and hold.state == "on",
             ev_charging=self._ev_power_kw > 1.0 or _kw(self.hass.states.get(self.conf(CONF_EV_POWER) or "")) > 1.0,
             soc_pct=self._float_state(self.conf(CONF_BATTERY_SOC)),
-            reserve_pct=float(self.settings[SETTING_RESERVE]),
+            reserve_pct=self._reserve_now(),
             sell_floor_pct=self._sell_floor_now(now),
+            storm=self._storm_today and self._reserve_now() > float(self.settings[SETTING_RESERVE]),
             inverter_forced=self._inverter_forced(now),
             ems_forced=self._ems_forced(),
             external=self._external_control(now),

@@ -4,7 +4,16 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, MODES, SETTING_MODE, SETTING_SOLAR_ESTIMATE, SOLAR_CAUTIOUS, SOLAR_ESTIMATES
+from .const import (
+    DOMAIN,
+    MODES,
+    SETTING_MODE,
+    SETTING_SOLAR_ESTIMATE,
+    SETTING_STORM_MODE,
+    SOLAR_CAUTIOUS,
+    SOLAR_ESTIMATES,
+    STORM_MODES,
+)
 from .entity import PlannerEntity
 
 # Version 2 changed the solar forecast default from Cautious to Both, so a
@@ -19,6 +28,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
             # Auto drives the battery and charger; Plan only just advises.
             SettingSelect(c, SETTING_MODE, "Mode", MODES, "mdi:robot"),
             SettingSelect(c, SETTING_SOLAR_ESTIMATE, "Solar forecast", SOLAR_ESTIMATES, "mdi:weather-partly-cloudy"),
+            # Storm days: no selling, battery kept at the storm backup reserve.
+            SettingSelect(c, SETTING_STORM_MODE, "Storm backup", STORM_MODES, "mdi:weather-lightning"),
         ]
     )
 

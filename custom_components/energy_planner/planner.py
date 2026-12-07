@@ -56,6 +56,9 @@ class Slot:
     solar_kw: float  # forecast PV output (on a dull day, when solar_high_kw is set)
     load_kw: float  # forecast house load, excluding the EV
     solar_high_kw: float | None = None  # PV output on a typical day, to hedge between the two
+    # Storms are forecast for this slot's day: no sales, and the house only
+    # uses the battery above the storm backup reserve.
+    storm: bool = False
 
 
 @dataclass
@@ -69,6 +72,10 @@ class Params:
     # Local (hour, minute) times between which the floor applies; None for always.
     sell_floor_from: tuple[int, int] | None = None
     sell_floor_until: tuple[int, int] | None = None
+    # Kept for a blackout on storm days (slots marked storm): the battery is
+    # charged to at least this by the day's deadline, and the house doesn't
+    # draw it below this.
+    storm_reserve_pct: float = 0.0
     battery_max_pct: float = 100.0
     battery_target_pct: float = 80.0
     max_charge_kw: float = 10.0
@@ -132,6 +139,7 @@ class Step:
     ev_solar: bool = False  # the car follows the spare solar
     ev_level_kw: float = 0.0  # the car's fixed level, which it tops up with spare solar
     curtail: bool = False  # panels off (the import price is negative)
+    storm: bool = False  # storm backup day: no sales, battery kept at the storm reserve
 
 
 @dataclass
@@ -209,12 +217,15 @@ def _simulate(slot: Slot, b, e, act: _Action, p: Params, ev_need_kwh: float, sol
     spare = max(solar - slot.load_kw, 0.0)  # solar left after the house
 
     room_ac = np.maximum(b_max - b, 0.0) / (eta_c * h)
-    avail_ac = np.maximum(b - b_min, 0.0) * eta_d / h
+    b_house = b_min
+    if slot.storm:
+        b_house = max(b_min, min(p.battery_capacity_kwh * p.storm_reserve_pct / 100, b_max))
+    avail_ac = np.maximum(b - b_house, 0.0) * eta_d / h
     # What a sale may take: only the energy above the selling floor.
     b_sell = b_min
     if sell_floor_applies(p, slot.start):
         b_sell = max(b_min, p.battery_capacity_kwh * p.sell_floor_pct / 100)
-    sell_ac = np.maximum(b - b_sell, 0.0) * eta_d / h
+    sell_ac = np.maximum(b - max(b_sell, b_house), 0.0) * eta_d / h
     zero = np.zeros(np.broadcast(b, e).shape)
 
     ev_ac = zero
@@ -338,26 +349,34 @@ def plan(slots: list[Slot], p: Params) -> Plan:
     # Switching the panels off only pays while the grid pays you to import.
     with_curtail = _actions(p, ev_needed, curtail_ok=True) if p.can_curtail_solar else plain
 
+    no_sale = [a for a in plain if a.mode != MODE_DISCHARGE]
+    no_sale_curtail = [a for a in with_curtail if a.mode != MODE_DISCHARGE]
+
     def actions_for(slot: Slot) -> list[_Action]:
+        if slot.storm:
+            return no_sale_curtail if slot.import_price < 0 else no_sale
         return with_curtail if slot.import_price < 0 else plain
 
     # Penalty for being short of target, added to the value at the start of the
     # first slot that begins at or after each deadline.
-    penalty_at: dict[int, float] = {}
+    # On a storm day the battery target is at least the storm backup reserve.
+    b_storm = min(cap * p.storm_reserve_pct / 100, b_max)
+    penalty_at: dict[int, tuple[float, float]] = {}
     first_deadline_idx = None
     for dl in sorted(p.deadlines):
         idx = next((i for i, s in enumerate(slots) if s.start >= dl), None)
         if idx is None or idx == 0:
             continue
-        penalty_at[idx] = p.shortfall_penalty
+        target = max(b_target, b_storm) if slots[idx - 1].storm else b_target
+        penalty_at[idx] = (p.shortfall_penalty, target)
         if first_deadline_idx is None:
             first_deadline_idx = idx
 
     def deadline_penalty(idx: int):
-        weight = penalty_at.get(idx)
-        if not weight:
+        if idx not in penalty_at:
             return 0.0
-        short = np.maximum(b_target - B, 0.0) + np.maximum(ev_need - E, 0.0)
+        weight, target = penalty_at[idx]
+        short = np.maximum(target - B, 0.0) + np.maximum(ev_need - E, 0.0)
         return weight * short
 
     terminal = p.terminal_value_per_kwh
@@ -436,6 +455,7 @@ def plan(slots: list[Slot], p: Params) -> Plan:
                 ev_solar=act.ev_solar,
                 ev_level_kw=act.ev_kw,
                 curtail=act.curtail,
+                storm=slot.storm,
             )
         )
     if first_deadline_idx is None and p.deadlines and n:

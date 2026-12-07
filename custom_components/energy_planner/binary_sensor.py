@@ -8,7 +8,8 @@ from .entity import PlannerEntity
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([PlanBlocked(hass.data[DOMAIN][entry.entry_id])])
+    c = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities([PlanBlocked(c), StormBackup(c)])
 
 
 class PlanBlocked(PlannerEntity, BinarySensorEntity):
@@ -25,3 +26,26 @@ class PlanBlocked(PlannerEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         return {"incidents": self.coordinator.incidents()}
+
+
+class StormBackup(PlannerEntity, BinarySensorEntity):
+    """On while today is a storm backup day: no selling, battery kept at the storm reserve."""
+
+    _attr_icon = "mdi:weather-lightning"
+
+    def __init__(self, c):
+        super().__init__(c, "storm_backup_active", "Storm backup active")
+
+    @property
+    def is_on(self) -> bool:
+        return bool((self.coordinator.data or {}).get("storm_now"))
+
+    @property
+    def extra_state_attributes(self):
+        d = self.coordinator.data or {}
+        return {
+            "storm_days": d.get("storm_days") or {},
+            "reserve_pct": d.get("storm_reserve_pct"),
+            "weather_entity": d.get("storm_source"),
+            "forecast_error": d.get("storm_error"),
+        }

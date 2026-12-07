@@ -301,6 +301,11 @@ views:
             name: Selling floor (sales stop here)
           - entity: time.energy_planner_selling_floor_from
           - entity: time.energy_planner_selling_floor_until
+          - entity: select.energy_planner_storm_backup
+          - entity: binary_sensor.energy_planner_storm_backup_active
+            name: Storm backup today (no selling)
+          - entity: number.energy_planner_storm_backup_reserve
+          - entity: number.energy_planner_storm_minimum_chance_of_rain
           - entity: switch.energy_planner_allow_grid_charging
           - entity: switch.energy_planner_control_ev_charger
           - entity: number.energy_planner_battery_reserve

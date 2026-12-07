@@ -32,6 +32,7 @@ CONF_CHARGER_VOLTAGE = "charger_voltage"
 CONF_CHARGER_MAX_A = "charger_max_current"
 CONF_GRID_POWER = "grid_power_entity"
 CONF_SOLAR_POWER = "solar_power_entity"
+CONF_WEATHER = "weather_entity"
 
 DEFAULTS = {
     CONF_BATTERY_SOC: "sensor.power_sync_battery_level",
@@ -58,6 +59,8 @@ DEFAULTS = {
     CONF_CHARGER_MAX_A: 32,
     CONF_GRID_POWER: "sensor.power_sync_grid_power",
     CONF_SOLAR_POWER: "sensor.power_sync_solar_power",
+    # Its daily forecast says which days have storms.
+    CONF_WEATHER: "weather.jimboomba",
 }
 
 # Runtime settings, each backed by a number/switch/select/time entity.
@@ -69,6 +72,11 @@ SOLAR_EXPECTED = "Expected (50%)"
 SOLAR_CAUTIOUS = "Cautious (10%)"
 SOLAR_BOTH = "Both (10% and 50%)"
 SOLAR_ESTIMATES = [SOLAR_BOTH, SOLAR_EXPECTED, SOLAR_CAUTIOUS]
+
+STORM_AUTO = "Auto (weather forecast)"
+STORM_ON = "On today"
+STORM_OFF = "Off"
+STORM_MODES = [STORM_AUTO, STORM_ON, STORM_OFF]
 
 SETTING_MODE = "mode"
 SETTING_SOLAR_ESTIMATE = "solar_estimate"
@@ -86,6 +94,9 @@ SETTING_PEAK_START = "peak_start"
 SETTING_ALLOW_SELL = "allow_selling"
 SETTING_ALLOW_GRID_CHARGE = "allow_grid_charging"
 SETTING_CONTROL_EV = "control_ev"
+SETTING_STORM_MODE = "storm_mode"
+SETTING_STORM_RESERVE = "storm_reserve"
+SETTING_STORM_MIN_CHANCE = "storm_min_chance"
 
 SETTING_DEFAULTS = {
     SETTING_MODE: MODE_PLAN_ONLY,
@@ -109,6 +120,11 @@ SETTING_DEFAULTS = {
     SETTING_ALLOW_SELL: True,
     SETTING_ALLOW_GRID_CHARGE: True,
     SETTING_CONTROL_EV: True,
+    # On days with storms forecast: no selling, and the battery kept at least
+    # this full in case of a blackout.
+    SETTING_STORM_MODE: STORM_AUTO,
+    SETTING_STORM_RESERVE: 80.0,
+    SETTING_STORM_MIN_CHANCE: 0.0,  # % chance of rain a storm day needs (0: any)
 }
 
 # OCPP connector states that mean a car is plugged in

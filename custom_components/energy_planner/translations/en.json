@@ -27,7 +27,8 @@
           "export_limit_kw": "Grid export limit",
           "charger_voltage": "Charger voltage",
           "charger_max_current": "Charger maximum current",
-          "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)"
+          "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)",
+          "weather_entity": "Weather entity whose daily forecast marks storm days (no selling, battery kept at the storm backup reserve)"
         }
       }
     },
@@ -62,7 +63,8 @@
           "export_limit_kw": "Grid export limit",
           "charger_voltage": "Charger voltage",
           "charger_max_current": "Charger maximum current",
-          "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)"
+          "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)",
+          "weather_entity": "Weather entity whose daily forecast marks storm days (no selling, battery kept at the storm backup reserve)"
         }
       }
     }

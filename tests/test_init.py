@@ -576,3 +576,78 @@ async def test_alerts_when_the_car_is_plugged_in_but_the_charger_is_offline(hass
     hass.states.async_set("sensor.wmw52ga0507r62550_charging_port_plug_state", "DISCONNECTED")
     await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
     assert "charger_offline" not in coordinator._watchdog.incidents
+
+
+def _storm_forecast_service(hass, condition="lightning-rainy"):
+    from homeassistant.core import SupportsResponse
+
+    today = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    forecast = [
+        {"datetime": (today + timedelta(days=i)).isoformat(), "condition": condition if i == 0 else "sunny", "precipitation_probability": 70}
+        for i in range(4)
+    ]
+    return async_mock_service(
+        hass,
+        "weather",
+        "get_forecasts",
+        response={"weather.jimboomba": {"forecast": forecast}},
+        supports_response=SupportsResponse.ONLY,
+    )
+
+
+async def test_storm_day_blocks_selling_and_holds_the_backup_reserve(hass):
+    weather_calls = _storm_forecast_service(hass)
+    notify = async_mock_service(hass, "notify", "mobile_app_poco_x3_gt")
+    entry, calls = await _setup(hass)
+    assert weather_calls and weather_calls[0].data["type"] == "daily"
+    storm = hass.states.get("binary_sensor.energy_planner_storm_backup_active")
+    assert storm.state == "on", storm
+    assert storm.attributes["reserve_pct"] == 80.0
+    assert hass.states.get("select.energy_planner_storm_backup").state == "Auto (weather forecast)"
+    assert hass.states.get("number.energy_planner_storm_backup_reserve").state == "80.0"
+
+    # Battery at 70%, under the storm reserve, and a live feed-in spike: no sale, and
+    # the house doesn't drain the battery.
+    hass.states.async_set("sensor.power_sync_battery_level", "70", {"unit_of_measurement": "%"})
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": "select.energy_planner_mode", "option": "Auto"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    ps = hass.data["power_sync"][next(iter(hass.data["power_sync"]))]["amber_coordinator"]
+    now = dt_util.utcnow()
+    start = now.replace(minute=now.minute - now.minute % 5, second=0, microsecond=0)
+    spike = {
+        "type": "CurrentInterval",
+        "channelType": "feedIn",
+        "startTime": (start + timedelta(seconds=1)).isoformat(),
+        "endTime": (start + timedelta(minutes=5)).isoformat(),
+        "perKwh": -1000.0,
+    }
+    ps.data = {**ps.data, "current": [spike]}
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=15))
+    hass.states.async_set("sensor.power_sync_current_export_price", "10.0")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done()
+    assert not calls["force_discharge"]
+    plan = hass.states.get("sensor.energy_planner_plan_now")
+    assert not plan.state.startswith("Sell"), plan.state
+    assert any("Storms forecast today" in c.data["message"] for c in notify)
+
+
+async def test_storm_backup_off_ignores_the_forecast(hass):
+    _storm_forecast_service(hass)
+    await _setup(hass)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": "select.energy_planner_storm_backup", "option": "Off"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=15))
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.energy_planner_storm_backup_active").state == "off"
+
+
+async def test_no_storm_without_a_weather_entity_still_plans(hass):
+    await _setup(hass)  # weather.get_forecasts doesn't exist here
+    assert hass.states.get("binary_sensor.energy_planner_storm_backup_active").state == "off"
+    assert hass.states.get("sensor.energy_planner_plan_now") is not None
