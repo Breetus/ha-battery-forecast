@@ -79,6 +79,7 @@ class StatusSensor(PlannerEntity, SensorEntity):
             "ev_soc_used": self.coordinator.ev_soc(),
             "export_limit_kw": getattr(d.get("params"), "export_limit_kw", None),
             "inverter_stuck_restores": self.coordinator.stuck_restores,
+            "storm_days": d.get("storms"),
             "updated": d.get("updated").isoformat() if d.get("updated") else None,
         }
 

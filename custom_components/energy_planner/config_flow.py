@@ -30,6 +30,9 @@ from .const import (
     CONF_PRICE_ENTITY,
     CONF_SOLAR_ENTITIES,
     CONF_SOLAR_POWER,
+    CONF_WARNINGS,
+    CONF_WEATHER,
+    CONF_WEATHER_HOURLY,
     DEFAULTS,
     DOMAIN,
 )
@@ -74,6 +77,9 @@ def _schema(values: dict) -> vol.Schema:
         opt(CONF_FEED_IN_ENTITY, _ENTITY),
         opt(CONF_SOLAR_ENTITIES, _TEXT),
         opt(CONF_NOTIFY, _TEXT),
+        opt(CONF_WEATHER, _ENTITY),
+        opt(CONF_WEATHER_HOURLY, _ENTITY),
+        opt(CONF_WARNINGS, _ENTITY),
         req(CONF_BATTERY_CAPACITY, _num(1, 200, 0.1, "kWh")),
         req(CONF_MAX_POWER, _num(1, 50, 0.5, "kW")),
         req(CONF_EXPORT_LIMIT, _num(0, 50, 0.5, "kW")),
@@ -103,7 +109,7 @@ class EnergyPlannerOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             # Fields left empty are dropped by the form; record them as cleared.
-            cleared = {k: "" for k in (CONF_NOTIFY, CONF_GRID_POWER, CONF_SOLAR_POWER, CONF_EV_SOC, CONF_EV_LIMIT, CONF_PRICE_ENTITY, CONF_FEED_IN_ENTITY, CONF_SOLAR_ENTITIES) if k not in user_input}
+            cleared = {k: "" for k in (CONF_NOTIFY, CONF_GRID_POWER, CONF_SOLAR_POWER, CONF_EV_SOC, CONF_EV_LIMIT, CONF_PRICE_ENTITY, CONF_FEED_IN_ENTITY, CONF_SOLAR_ENTITIES, CONF_WEATHER, CONF_WEATHER_HOURLY, CONF_WARNINGS) if k not in user_input}
             return self.async_create_entry(data={**cleared, **user_input})
         current = {**self.config_entry.data, **self.config_entry.options}
         return self.async_show_form(step_id="init", data_schema=_schema(current))

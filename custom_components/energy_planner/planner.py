@@ -56,6 +56,8 @@ class Slot:
     solar_kw: float  # forecast PV output (on a dull day, when solar_high_kw is set)
     load_kw: float  # forecast house load, excluding the EV
     solar_high_kw: float | None = None  # PV output on a typical day, to hedge between the two
+    storm: bool = False  # a storm is forecast for this slot's day: no selling
+    backup: bool = False  # keep the battery at the storm backup level for a blackout
 
 
 @dataclass
@@ -70,6 +72,10 @@ class Params:
     sell_floor_from: tuple[int, int] | None = None
     sell_floor_until: tuple[int, int] | None = None
     battery_max_pct: float = 100.0
+    # In storm slots marked `backup`, the battery is kept at this level for a
+    # blackout: the house doesn't draw it below, and being short costs the
+    # shortfall penalty at the start of every such slot. 0 turns it off.
+    storm_backup_pct: float = 0.0
     battery_target_pct: float = 80.0
     max_charge_kw: float = 10.0
     max_discharge_kw: float = 10.0
@@ -156,7 +162,7 @@ class _Action:
     curtail: bool = False  # panels off
 
 
-def _actions(p: Params, ev_needed: bool, curtail_ok: bool = False) -> list[_Action]:
+def _actions(p: Params, ev_needed: bool, curtail_ok: bool = False, sell_ok: bool = True) -> list[_Action]:
     # Spare-solar charging comes before "off", so a tie keeps the car following
     # the sun rather than leaving it parked while solar is exported.
     ev_options = [(0.0, False)]
@@ -172,7 +178,7 @@ def _actions(p: Params, ev_needed: bool, curtail_ok: bool = False) -> list[_Acti
                     if 0 < lvl <= p.max_charge_kw + 1e-9:
                         actions.append(_Action(MODE_CHARGE, lvl, ev, solar, curtail))
             # The battery never feeds the car, so no force discharge while it charges.
-            if p.allow_export and ev == 0 and not solar:
+            if p.allow_export and sell_ok and ev == 0 and not solar:
                 for lvl in p.power_levels_kw:
                     if 0 < lvl <= p.max_discharge_kw + 1e-9:
                         actions.append(_Action(MODE_DISCHARGE, lvl, 0.0, False, curtail))
@@ -209,7 +215,11 @@ def _simulate(slot: Slot, b, e, act: _Action, p: Params, ev_need_kwh: float, sol
     spare = max(solar - slot.load_kw, 0.0)  # solar left after the house
 
     room_ac = np.maximum(b_max - b, 0.0) / (eta_c * h)
-    avail_ac = np.maximum(b - b_min, 0.0) * eta_d / h
+    b_use = b_min
+    if slot.backup and p.storm_backup_pct > 0:
+        # Kept for a blackout: the house runs on the grid instead.
+        b_use = min(max(b_min, p.battery_capacity_kwh * p.storm_backup_pct / 100), b_max)
+    avail_ac = np.maximum(b - b_use, 0.0) * eta_d / h
     # What a sale may take: only the energy above the selling floor.
     b_sell = b_min
     if sell_floor_applies(p, slot.start):
@@ -334,12 +344,16 @@ def plan(slots: list[Slot], p: Params) -> Plan:
     e_grid = _grid(0.0, ev_need, max(p.ev_step_kwh, ev_need / 40)) if ev_needed else np.array([0.0])
     B = b_grid[:, None]
     E = e_grid[None, :]
-    plain = _actions(p, ev_needed)
     # Switching the panels off only pays while the grid pays you to import.
-    with_curtail = _actions(p, ev_needed, curtail_ok=True) if p.can_curtail_solar else plain
+    # Nothing is sold on a storm day.
+    action_sets = {
+        (curtail, sell): _actions(p, ev_needed, curtail_ok=curtail, sell_ok=sell)
+        for curtail in ((False, True) if p.can_curtail_solar else (False,))
+        for sell in (True, False)
+    }
 
     def actions_for(slot: Slot) -> list[_Action]:
-        return with_curtail if slot.import_price < 0 else plain
+        return action_sets[(p.can_curtail_solar and slot.import_price < 0, not slot.storm)]
 
     # Penalty for being short of target, added to the value at the start of the
     # first slot that begins at or after each deadline.
@@ -353,12 +367,23 @@ def plan(slots: list[Slot], p: Params) -> Plan:
         if first_deadline_idx is None:
             first_deadline_idx = idx
 
+    # Storm backup: short of the backup level at the start of every kept slot
+    # and at the end of the last one.
+    b_backup = min(max(b_min, cap * p.storm_backup_pct / 100), b_max)
+    backup_at = set()
+    if p.storm_backup_pct > 0:
+        for i, s in enumerate(slots):
+            if s.backup:
+                backup_at.update((i, i + 1))
+
     def deadline_penalty(idx: int):
+        out = 0.0
         weight = penalty_at.get(idx)
-        if not weight:
-            return 0.0
-        short = np.maximum(b_target - B, 0.0) + np.maximum(ev_need - E, 0.0)
-        return weight * short
+        if weight:
+            out = weight * (np.maximum(b_target - B, 0.0) + np.maximum(ev_need - E, 0.0))
+        if idx in backup_at:
+            out = out + p.shortfall_penalty * np.maximum(b_backup - B, 0.0)
+        return out
 
     terminal = p.terminal_value_per_kwh
     if terminal is None:

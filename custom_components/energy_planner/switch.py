@@ -4,13 +4,14 @@ from __future__ import annotations
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, SETTING_ALLOW_GRID_CHARGE, SETTING_ALLOW_SELL, SETTING_CONTROL_EV
+from .const import DOMAIN, SETTING_ALLOW_GRID_CHARGE, SETTING_ALLOW_SELL, SETTING_CONTROL_EV, SETTING_STORM_BACKUP
 from .entity import PlannerEntity
 
 SWITCHES = [
     (SETTING_ALLOW_SELL, "Allow selling to grid", "mdi:transmission-tower-export"),
     (SETTING_ALLOW_GRID_CHARGE, "Allow grid charging", "mdi:transmission-tower-import"),
     (SETTING_CONTROL_EV, "Control EV charger", "mdi:ev-station"),
+    (SETTING_STORM_BACKUP, "Storm backup", "mdi:weather-lightning-rainy"),
 ]
 
 

@@ -32,6 +32,9 @@ CONF_CHARGER_VOLTAGE = "charger_voltage"
 CONF_CHARGER_MAX_A = "charger_max_current"
 CONF_GRID_POWER = "grid_power_entity"
 CONF_SOLAR_POWER = "solar_power_entity"
+CONF_WEATHER = "weather_entity"
+CONF_WEATHER_HOURLY = "weather_hourly_entity"
+CONF_WARNINGS = "weather_warnings_entity"
 
 DEFAULTS = {
     CONF_BATTERY_SOC: "sensor.power_sync_battery_level",
@@ -58,6 +61,10 @@ DEFAULTS = {
     CONF_CHARGER_MAX_A: 32,
     CONF_GRID_POWER: "sensor.power_sync_grid_power",
     CONF_SOLAR_POWER: "sensor.power_sync_solar_power",
+    # Bureau of Meteorology integration, for the storm backup rule
+    CONF_WEATHER: "weather.jimboomba",
+    CONF_WEATHER_HOURLY: "weather.jimboomba_hourly",
+    CONF_WARNINGS: "sensor.jimboomba_warnings",
 }
 
 # Runtime settings, each backed by a number/switch/select/time entity.
@@ -86,6 +93,8 @@ SETTING_PEAK_START = "peak_start"
 SETTING_ALLOW_SELL = "allow_selling"
 SETTING_ALLOW_GRID_CHARGE = "allow_grid_charging"
 SETTING_CONTROL_EV = "control_ev"
+SETTING_STORM_BACKUP = "storm_backup"
+SETTING_STORM_LEVEL = "storm_backup_level"
 
 SETTING_DEFAULTS = {
     SETTING_MODE: MODE_PLAN_ONLY,
@@ -109,6 +118,10 @@ SETTING_DEFAULTS = {
     SETTING_ALLOW_SELL: True,
     SETTING_ALLOW_GRID_CHARGE: True,
     SETTING_CONTROL_EV: True,
+    # On a day with a storm forecast, sell nothing and keep the battery at this
+    # level for a blackout.
+    SETTING_STORM_BACKUP: True,
+    SETTING_STORM_LEVEL: 90.0,
 }
 
 # OCPP connector states that mean a car is plugged in

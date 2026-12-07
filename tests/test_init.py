@@ -576,3 +576,25 @@ async def test_alerts_when_the_car_is_plugged_in_but_the_charger_is_offline(hass
     hass.states.async_set("sensor.wmw52ga0507r62550_charging_port_plug_state", "DISCONNECTED")
     await coordinator._check_plan_followed(step, dt_util.utcnow(), 50.0, True)
     assert "charger_offline" not in coordinator._watchdog.incidents
+
+
+async def test_storm_warning_stops_a_sale_and_keeps_the_battery(hass):
+    hass.states.async_set("weather.jimboomba", "lightning-rainy")
+    hass.states.async_set(
+        "sensor.jimboomba_warnings",
+        "1",
+        {"warnings": [{"type": "severe_thunderstorm_warning", "short_title": "Severe Thunderstorm Warning", "phase": "new"}]},
+    )
+    entry, calls = await _setup(hass)
+    hass.states.async_set("sensor.power_sync_battery_level", "90", {"unit_of_measurement": "%"})
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": "select.energy_planner_mode", "option": "Auto"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    status = hass.states.get("sensor.energy_planner_status")
+    assert status.attributes["storm_days"][0]["reason"] == "Severe Thunderstorm Warning"
+    assert "storm" in status.state
+    steps = hass.states.get("sensor.energy_planner_plan_now").attributes["steps"]
+    today = dt_util.now().date().isoformat()
+    assert not any(s["mode"] == "discharge" for s in steps if s["start"].startswith(today))
+    assert not calls["force_discharge"]

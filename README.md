@@ -107,6 +107,30 @@ Grid import (house + battery charging + car) is kept under the grid import
 limit (14 kW by default), which also keeps the Ocular charger's own load
 management from throttling the car.
 
+## Storm backup
+
+On a day with a storm forecast for the area, the planner sells nothing and
+keeps the battery charged for a blackout:
+
+- A storm day is one whose Bureau of Meteorology daily forecast
+  (`weather.jimboomba`) is a thunderstorm (lightning or lightning-rainy), or
+  today when a BOM storm warning is out (`sensor.jimboomba_warnings`:
+  thunderstorm, severe weather or cyclone).
+- No force discharge for the whole local day.
+- From an hour before the day's first storm hour in the hourly forecast
+  (`weather.jimboomba_hourly`), or from midday when that shows none, or
+  straight away under a warning, until midnight, the battery is
+  kept at `number.energy_planner_storm_backup_level` (90% by default): it fills
+  from the sun first and tops up from the grid if the sun won't get it there in
+  time, and the house runs on the grid rather than draw it below that level.
+  The house can still use any charge above it.
+- `switch.energy_planner_storm_backup` turns the rule off. The storm days the
+  planner has found are in the `storm_days` attribute of
+  `sensor.energy_planner_status`, and its state says "(storm: …)" while one
+  applies.
+
+The forecasts are fetched every 30 minutes.
+
 ## Price spikes
 
 The live 5-minute Amber price is a slot of its own at the start of every plan,
@@ -200,6 +224,8 @@ leaves the charger alone until the car is unplugged.
 | `number.energy_planner_ev_battery_size` | Usable car battery, kWh |
 | `number.energy_planner_selling_floor` | Sales stop at this % between the two times below; normal use carries on below it (0 = off) |
 | `time.energy_planner_selling_floor_from` / `_until` | When the selling floor applies (15:00 to 07:00 by default) |
+| `switch.energy_planner_storm_backup` | On a storm day: no selling, and keep the battery for a blackout (see Storm backup) |
+| `number.energy_planner_storm_backup_level` | Battery % kept on a storm day (90 by default) |
 | `number.energy_planner_battery_reserve` | Never plan below this % (0 by default: the battery normally runs right down). Above 0, Auto holds the battery at this level |
 | `number.energy_planner_battery_wear_cost` | c/kWh charged for every kWh taken out of the battery |
 | `number.energy_planner_grid_import_limit` | kW |

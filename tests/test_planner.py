@@ -291,3 +291,55 @@ def test_a_planned_charge_takes_all_the_spare_solar():
     for s in result.steps:
         if s.mode == MODE_CHARGE and s.solar_kw - s.load_kw > s.power_kw:
             assert s.grid_kw >= -1e-6 or s.battery_soc_pct >= 99.9
+
+
+def _storm(slots, day, backup_hour):
+    """Mark `day` (a date) a storm day, with the battery kept from backup_hour."""
+    for s in slots:
+        if s.start.date() == day:
+            s.storm = True
+            s.backup = s.start.hour >= backup_hour
+    return slots
+
+
+def test_no_selling_on_a_storm_day():
+    p = _params(battery_soc_pct=90, storm_backup_pct=90)
+    slots = _storm(day_slots(START), PEAK.date(), 13)
+    result = plan(slots, p)
+    storm = [s for s in result.steps if s.start.date() == PEAK.date()]
+    assert storm and not any(s.mode == MODE_DISCHARGE for s in storm)
+    # Without the storm the same day sells into its peak.
+    calm = plan(day_slots(START), p)
+    assert any(s.mode == MODE_DISCHARGE for s in calm.steps if s.start.date() == PEAK.date())
+
+
+def test_storm_keeps_the_battery_for_a_blackout():
+    p = _params(battery_soc_pct=40, storm_backup_pct=90)
+    slots = _storm(day_slots(START), PEAK.date(), 13)
+    result = plan(slots, p)
+    kept = [s for s in result.steps if s.start.date() == PEAK.date() and s.start.hour >= 13]
+    assert kept
+    # Full by the time the storm is due, and the evening house load runs on the grid.
+    assert all(s.battery_soc_pct >= 89.5 for s in kept)
+    # The house uses only what is above the backup level, then runs on the grid.
+    late = [s for s in kept if s.start.hour >= 20]
+    assert late and all(s.grid_kw > 0.5 and s.battery_kw > -0.05 for s in late)
+
+
+def test_storm_backup_filled_from_the_grid_on_a_dull_day():
+    p = _params(battery_soc_pct=30, storm_backup_pct=90)
+    slots = _storm(day_slots(START, solar_peak=1.0), PEAK.date(), 13)
+    result = plan(slots, p)
+    kept = [s for s in result.steps if s.start.date() == PEAK.date() and s.start.hour >= 13]
+    assert all(s.battery_soc_pct >= 89.5 for s in kept)
+    assert any(s.mode == MODE_CHARGE for s in result.steps if s.start.date() == PEAK.date())
+
+
+def test_storm_backup_off_at_zero():
+    p = _params(battery_soc_pct=90, storm_backup_pct=0)
+    slots = _storm(day_slots(START), PEAK.date(), 13)
+    result = plan(slots, p)
+    evening = [s for s in result.steps if s.start.date() == PEAK.date() and 19 <= s.start.hour < 23]
+    # Still no selling (the day is stormy), but the house uses the battery.
+    assert not any(s.mode == MODE_DISCHARGE for s in evening)
+    assert any(s.battery_kw < -0.5 for s in evening)

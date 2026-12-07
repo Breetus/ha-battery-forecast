@@ -158,3 +158,67 @@ def test_live_solar_only_raises_when_the_panels_may_be_throttled():
     fc.apply_live_solar(slots, 1.0, only_up=True)
     assert [s.solar_kw for s in slots] == [2.0] * 4
     assert [s.solar_high_kw for s in slots] == [4.0] * 4
+
+
+# ----- storm backup -----------------------------------------------------
+
+NOW = datetime(2026, 12, 7, 8, 0, tzinfo=BNE)
+
+
+def _daily(*conditions):
+    return [
+        {"datetime": f"2026-12-{7 + i:02d}T00:00:00", "condition": c, "temperature": 30}
+        for i, c in enumerate(conditions)
+    ]
+
+
+def test_storm_day_from_the_daily_forecast_kept_before_the_first_storm_hour():
+    hourly = [
+        {"datetime": "2026-12-07T14:00:00", "condition": "cloudy"},
+        {"datetime": "2026-12-07T16:00:00", "condition": "lightning-rainy"},
+        {"datetime": "2026-12-07T17:00:00", "condition": "lightning-rainy"},
+    ]
+    days = fc.storm_days(NOW, BNE, _daily("lightning-rainy", "sunny", "rainy"), hourly)
+    assert len(days) == 1
+    d = days[0]
+    assert d.day_start == datetime(2026, 12, 7, tzinfo=BNE)
+    assert d.backup_from == datetime(2026, 12, 7, 15, 0, tzinfo=BNE)
+    assert d.day_end == datetime(2026, 12, 8, tzinfo=BNE)
+
+
+def test_storm_day_without_hourly_kept_from_midday():
+    days = fc.storm_days(NOW, BNE, _daily("sunny", "lightning"))
+    assert [d.day_start.day for d in days] == [8]
+    assert days[0].backup_from == datetime(2026, 12, 8, 12, 0, tzinfo=BNE)
+
+
+def test_hourly_storm_alone_is_not_a_storm_day():
+    hourly = [{"datetime": "2026-12-07T16:00:00", "condition": "lightning-rainy"}]
+    assert fc.storm_days(NOW, BNE, _daily("rainy", "sunny"), hourly) == []
+
+
+def test_warning_keeps_the_battery_from_now():
+    warnings = [{"type": "severe_thunderstorm_warning", "short_title": "Severe Thunderstorm Warning", "phase": "new"}]
+    title = fc.storm_warning(warnings)
+    assert title == "Severe Thunderstorm Warning"
+    days = fc.storm_days(NOW, BNE, _daily("sunny"), warning=title)
+    assert days[0].backup_from == NOW and days[0].reason == title
+
+
+def test_ended_or_unrelated_warnings_are_ignored():
+    assert fc.storm_warning([{"type": "flood_warning", "title": "Minor Flood Warning"}]) is None
+    assert fc.storm_warning([{"type": "severe_thunderstorm_warning", "phase": "cancelled"}]) is None
+    assert fc.storm_warning(None) is None
+
+
+def test_mark_storms_flags_slots():
+    from custom_components.energy_planner.planner import Slot
+
+    slots = [Slot(NOW + timedelta(minutes=30 * i), 0.5, 0.2, 0.05, 0, 1) for i in range(40)]
+    days = fc.storm_days(NOW, BNE, _daily("lightning-rainy"), [{"datetime": "2026-12-07T16:00:00", "condition": "lightning"}])
+    fc.mark_storms(slots, days)
+    assert all(s.storm for s in slots if s.start.date() == NOW.date())
+    assert not any(s.storm for s in slots if s.start.date() > NOW.date())
+    kept = [s for s in slots if s.backup]
+    assert kept[0].start == datetime(2026, 12, 7, 15, 0, tzinfo=BNE)
+    assert kept[-1].start == datetime(2026, 12, 7, 23, 30, tzinfo=BNE)

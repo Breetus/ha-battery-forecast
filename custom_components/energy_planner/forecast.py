@@ -374,3 +374,116 @@ def profile_from_samples(samples: list[tuple[datetime, float]], tz, bins: int = 
         counts[idx] += 1
     overall = sum(sums) / sum(counts) if sum(counts) else default
     return [round(sums[i] / counts[i], 3) if counts[i] else round(overall, 3) for i in range(bins)]
+
+
+# Weather conditions (Home Assistant's names) that count as a storm.
+STORM_CONDITIONS = {"lightning", "lightning-rainy", "hail", "exceptional"}
+# BOM warning types or titles that count as a storm warning.
+_STORM_WARNING_WORDS = ("thunderstorm", "storm", "severe weather", "cyclone")
+_ENDED_PHASES = {"cancelled", "final", "expired"}
+# Start keeping the battery this long before the first storm hour of the day.
+STORM_LEAD = timedelta(hours=1)
+# When the hourly forecast shows no storm hour on a storm day, keep the battery
+# from midday (Queensland storms mostly come in the afternoon).
+STORM_DEFAULT_FROM = (12, 0)
+
+
+@dataclass
+class StormDay:
+    day_start: datetime  # local midnight: no selling from here
+    backup_from: datetime  # keep the battery at the backup level from here
+    day_end: datetime  # the next local midnight
+    reason: str
+
+
+def _local_time(value, tz) -> datetime | None:
+    """A forecast time; one without a time zone is local time."""
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+
+
+def storm_warning(warnings) -> str | None:
+    """The title of an active storm warning in a BOM warnings list, if any."""
+    for w in warnings or []:
+        if not isinstance(w, dict):
+            continue
+        if str(w.get("phase") or "").lower() in _ENDED_PHASES:
+            continue
+        text = " ".join(str(w.get(k) or "") for k in ("type", "short_title", "title")).lower().replace("_", " ")
+        if any(word in text for word in _STORM_WARNING_WORDS):
+            return str(w.get("short_title") or w.get("title") or w.get("type"))
+    return None
+
+
+def storm_days(
+    now: datetime,
+    tz,
+    daily: list[dict] | None,
+    hourly: list[dict] | None = None,
+    warning: str | None = None,
+) -> list[StormDay]:
+    """Local days with a storm forecast, from today on.
+
+    A day counts when its daily forecast condition is a storm, or (today) when
+    an active storm warning is out. The battery is kept from an hour before the
+    day's first storm hour in the hourly forecast (from midday when that shows
+    none), or from now while a warning is out.
+
+    The weather entity's own state isn't used: BOM's follows the daily
+    forecast, so it would read as a storm from midnight on every storm day.
+    """
+    local_now = now.astimezone(tz)
+    today = local_now.date()
+    reasons: dict = {}
+    for item in daily or []:
+        when = _local_time(item.get("datetime"), tz)
+        if when is None or when.date() < today:
+            continue
+        if str(item.get("condition") or "") in STORM_CONDITIONS:
+            reasons.setdefault(when.date(), "storm forecast")
+    if warning:
+        reasons[today] = warning
+
+    first_hour: dict = {}
+    for item in hourly or []:
+        when = _local_time(item.get("datetime"), tz)
+        if when is None or str(item.get("condition") or "") not in STORM_CONDITIONS:
+            continue
+        d = when.date()
+        if d not in first_hour or when < first_hour[d]:
+            first_hour[d] = when
+
+    out = []
+    for d in sorted(reasons):
+        start = datetime(d.year, d.month, d.day, tzinfo=tz)
+        end = datetime.combine(d + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+        if d == today and warning:
+            backup = local_now
+        elif d in first_hour:
+            backup = first_hour[d] - STORM_LEAD
+        else:
+            backup = start.replace(hour=STORM_DEFAULT_FROM[0], minute=STORM_DEFAULT_FROM[1])
+        out.append(StormDay(start, max(backup, start), end, reasons[d]))
+    return out
+
+
+def mark_storms(slots: list[Slot], days: list[StormDay]) -> None:
+    """Flag the slots of storm days: no selling, and the battery kept for a blackout."""
+    for slot in slots:
+        mid = slot.start + timedelta(hours=slot.hours / 2)
+        for day in days:
+            if day.day_start <= mid < day.day_end:
+                slot.storm = True
+                # A slot that starts before the backup time but ends after it is
+                # kept too, so the battery is full when the backup starts.
+                end = slot.start + timedelta(hours=slot.hours)
+                if end > day.backup_from:
+                    slot.backup = True
