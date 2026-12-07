@@ -23,6 +23,8 @@ CONF_EV_PLUG = "ev_plug_entity"
 CONF_HOUSE_HOLD = "house_hold_entity"
 CONF_PRICE_ENTITY = "price_forecast_entity"
 CONF_NOTIFY = "notify_service"
+# Extra phones for the storm-day alert only, comma separated.
+CONF_STORM_NOTIFY = "storm_notify_service"
 CONF_FEED_IN_ENTITY = "feed_in_forecast_entity"
 CONF_SOLAR_ENTITIES = "solar_forecast_entities"
 CONF_BATTERY_CAPACITY = "battery_capacity_kwh"
@@ -50,6 +52,7 @@ DEFAULTS = {
     CONF_EV_PLUG: "sensor.wmw52ga0507r62550_charging_port_plug_state",
     CONF_HOUSE_HOLD: "input_boolean.ev_grid_only_hold_active",
     CONF_NOTIFY: "notify.mobile_app_poco_x3_gt",
+    CONF_STORM_NOTIFY: "notify.mobile_app_katchias_s24",
     CONF_PRICE_ENTITY: "sensor.amber_express_home_general_price",
     CONF_FEED_IN_ENTITY: "sensor.amber_express_home_feed_in_price",
     CONF_SOLAR_ENTITIES: "sensor.solcast_pv_forecast_forecast_today, sensor.solcast_pv_forecast_forecast_tomorrow, sensor.solcast_pv_forecast_forecast_day_3",

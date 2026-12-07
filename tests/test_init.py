@@ -599,6 +599,7 @@ def _storm_forecast_service(hass, condition="lightning-rainy"):
 async def test_storm_day_blocks_selling(hass):
     weather_calls = _storm_forecast_service(hass)
     notify = async_mock_service(hass, "notify", "mobile_app_poco_x3_gt")
+    katchia = async_mock_service(hass, "notify", "mobile_app_katchias_s24")
     entry, calls = await _setup(hass)
     assert weather_calls and weather_calls[0].data["type"] == "daily"
     storm = hass.states.get("binary_sensor.energy_planner_storm_backup_active")
@@ -632,6 +633,7 @@ async def test_storm_day_blocks_selling(hass):
     plan = hass.states.get("sensor.energy_planner_plan_now")
     assert not plan.state.startswith("Sell"), plan.state
     assert any("Storms forecast today" in c.data["message"] for c in notify)
+    assert any("Storms forecast today" in c.data["message"] for c in katchia)
 
 
 async def test_storm_backup_off_ignores_the_forecast(hass):

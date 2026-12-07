@@ -40,6 +40,7 @@ from .const import (
     CONF_LOAD_INCLUDES_EV,
     CONF_MAX_POWER,
     CONF_NOTIFY,
+    CONF_STORM_NOTIFY,
     CONF_PRICE_ENTITY,
     CONF_SOLAR_ENTITIES,
     CONF_SOLAR_POWER,
@@ -609,7 +610,8 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._storm_alerted = today.isoformat()
         await self._notify(
             f"Storms forecast today ({days[today]}). No selling to the grid today; "
-            "the battery runs the house as usual."
+            "the battery runs the house as usual.",
+            extra=self.conf(CONF_STORM_NOTIFY),
         )
 
     def _sell_floor_now(self, now: datetime) -> float:
@@ -1235,17 +1237,22 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     return f" (started by {source})"
         return ""
 
-    async def _notify(self, message: str) -> None:
-        target = str(self.conf(CONF_NOTIFY) or "")
-        if "." not in target:
-            return
-        domain, service = target.split(".", 1)
-        try:
-            await self.hass.services.async_call(
-                domain, service, {"title": "Energy Planner", "message": message}, blocking=False, context=self._context()
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Could not send the alert through %s: %s", target, err)
+    async def _notify(self, message: str, extra: str | None = None) -> None:
+        """Send an alert to the main phone, plus any `extra` notify services (comma separated)."""
+        targets: list[str] = []
+        for raw in (self.conf(CONF_NOTIFY), extra):
+            for target in str(raw or "").split(","):
+                target = target.strip()
+                if "." in target and target not in targets:
+                    targets.append(target)
+        for target in targets:
+            domain, service = target.split(".", 1)
+            try:
+                await self.hass.services.async_call(
+                    domain, service, {"title": "Energy Planner", "message": message}, blocking=False, context=self._context()
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Could not send the alert through %s: %s", target, err)
 
     @property
     def stuck_restores(self) -> int:
