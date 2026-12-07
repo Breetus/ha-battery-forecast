@@ -430,7 +430,61 @@ def storm_warning(warnings) -> str | None:
     return None
 
 
-def mark_storm_slots(slots: list[Slot], days, tz) -> None:
-    """Flag the slots that fall on a storm day (local date)."""
+# Keep the battery from this long before the day's first storm hour.
+STORM_LEAD = timedelta(hours=1)
+# With no storm hour in the hourly forecast, keep it from midday (Queensland
+# storms mostly come in the afternoon).
+STORM_DEFAULT_FROM = (12, 0)
+
+
+def _local_time(value, tz) -> datetime | None:
+    """A forecast time; one without a time zone (BOM's hourly) is local time."""
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+
+
+def storm_backup_from(days, hourly: list[dict] | None, tz, now: datetime, now_days=()) -> dict:
+    """When the battery starts being kept on each storm day.
+
+    An hour before the day's first storm hour in the hourly forecast, or midday
+    when it shows none; straight away for a day in `now_days` (a warning is out).
+    """
+    first: dict = {}
+    for item in hourly or []:
+        when = _local_time(item.get("datetime"), tz)
+        if when is None or str(item.get("condition") or "") not in STORM_CONDITIONS:
+            continue
+        if when.date() not in first or when < first[when.date()]:
+            first[when.date()] = when
+    out = {}
+    for day in days:
+        midnight = datetime(day.year, day.month, day.day, tzinfo=tz)
+        if day in now_days:
+            start = now.astimezone(tz)
+        elif day in first:
+            start = first[day] - STORM_LEAD
+        else:
+            start = midnight.replace(hour=STORM_DEFAULT_FROM[0], minute=STORM_DEFAULT_FROM[1])
+        out[day] = max(start, midnight)
+    return out
+
+
+def mark_storm_slots(slots: list[Slot], days, tz, backup_from: dict | None = None) -> None:
+    """Flag the slots on a storm day (no selling) and those from its backup time on.
+
+    Without backup times, the battery is kept all day.
+    """
     for slot in slots:
-        slot.storm = slot.start.astimezone(tz).date() in days
+        day = slot.start.astimezone(tz).date()
+        slot.storm = day in days
+        start = (backup_from or {}).get(day)
+        end = slot.start + timedelta(hours=slot.hours)
+        slot.backup = slot.storm and (start is None or end > start)

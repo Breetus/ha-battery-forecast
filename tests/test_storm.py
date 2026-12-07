@@ -78,3 +78,36 @@ def test_storm_warning_from_bom_list():
     assert storm_warning([]) is None
     assert storm_warning([{"type": "flood_watch", "title": "Flood Watch"}]) is None
     assert storm_warning([{"type": "severe_thunderstorm_warning", "title": "Severe Thunderstorm Warning"}]) == "Severe Thunderstorm Warning"
+
+
+def test_backup_starts_an_hour_before_the_first_storm_hour_or_at_midday():
+    from custom_components.energy_planner.forecast import storm_backup_from
+
+    now = datetime(2026, 12, 7, 6, 0, tzinfo=BNE)
+    days = {date(2026, 12, 7): "x", date(2026, 12, 8): "y", date(2026, 12, 9): "z"}
+    hourly = [
+        {"datetime": "2026-12-07T15:00:00", "condition": "cloudy"},
+        {"datetime": "2026-12-07T21:00:00", "condition": "lightning-rainy"},  # local, no zone
+        {"datetime": "2026-12-07T22:00:00", "condition": "lightning-rainy"},
+        {"datetime": "2026-12-08T00:00:00", "condition": "lightning"},
+    ]
+    out = storm_backup_from(days, hourly, BNE, now, now_days={date(2026, 12, 9)})
+    assert out[date(2026, 12, 7)] == datetime(2026, 12, 7, 20, 0, tzinfo=BNE)
+    assert out[date(2026, 12, 8)] == datetime(2026, 12, 8, 0, 0, tzinfo=BNE)  # never before midnight
+    assert out[date(2026, 12, 9)] == datetime(2026, 12, 9, 0, 0, tzinfo=BNE)  # warning: from now (clamped to the day)
+    out = storm_backup_from({date(2026, 12, 10): "w"}, [], BNE, now)
+    assert out[date(2026, 12, 10)] == datetime(2026, 12, 10, 12, 0, tzinfo=BNE)
+
+
+def test_house_uses_the_battery_until_the_backup_starts():
+    from custom_components.energy_planner.forecast import storm_backup_from
+
+    # The storm comes at 21:00: the house may use the battery until 20:00, and the
+    # battery is at the reserve again when the backup starts.
+    slots = day_slots(START)
+    backup = storm_backup_from({STORM_DAY: "x"}, [{"datetime": "2026-10-31T21:00:00", "condition": "lightning"}], BNE, START)
+    mark_storm_slots(slots, {STORM_DAY}, BNE, backup)
+    result = plan(slots, _params(battery_soc_pct=90))
+    assert not any(s.mode == MODE_DISCHARGE for s in result.steps if s.storm)
+    kept = [s for s in result.steps if s.start >= datetime(2026, 10, 31, 20, 0, tzinfo=BNE) and s.storm]
+    assert kept and all(s.battery_soc_pct >= 79.9 for s in kept)

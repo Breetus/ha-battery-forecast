@@ -56,9 +56,10 @@ class Slot:
     solar_kw: float  # forecast PV output (on a dull day, when solar_high_kw is set)
     load_kw: float  # forecast house load, excluding the EV
     solar_high_kw: float | None = None  # PV output on a typical day, to hedge between the two
-    # Storms are forecast for this slot's day: no sales, and the house only
-    # uses the battery above the storm backup reserve.
+    # Storms are forecast for this slot's day: no sales.
     storm: bool = False
+    # From shortly before the storm: the house leaves the battery at the reserve.
+    backup: bool = False
 
 
 @dataclass
@@ -72,9 +73,9 @@ class Params:
     # Local (hour, minute) times between which the floor applies; None for always.
     sell_floor_from: tuple[int, int] | None = None
     sell_floor_until: tuple[int, int] | None = None
-    # Kept for a blackout on storm days (slots marked storm): the battery is
-    # charged to at least this by the day's deadline, and the house doesn't
-    # draw it below this.
+    # Kept for a blackout on storm days: the battery is charged to at least
+    # this by the day's deadline and by the start of its backup slots, and the
+    # house doesn't draw it below this in backup slots.
     storm_reserve_pct: float = 0.0
     battery_max_pct: float = 100.0
     battery_target_pct: float = 80.0
@@ -218,7 +219,7 @@ def _simulate(slot: Slot, b, e, act: _Action, p: Params, ev_need_kwh: float, sol
 
     room_ac = np.maximum(b_max - b, 0.0) / (eta_c * h)
     b_house = b_min
-    if slot.storm:
+    if slot.backup:
         b_house = max(b_min, min(p.battery_capacity_kwh * p.storm_reserve_pct / 100, b_max))
     avail_ac = np.maximum(b - b_house, 0.0) * eta_d / h
     # What a sale may take: only the energy above the selling floor.
@@ -371,13 +372,19 @@ def plan(slots: list[Slot], p: Params) -> Plan:
         penalty_at[idx] = (p.shortfall_penalty, target)
         if first_deadline_idx is None:
             first_deadline_idx = idx
+    # The battery must also be at the storm reserve when the backup starts.
+    storm_start_at = {
+        i for i in range(1, len(slots)) if b_storm > 0 and slots[i].backup and not slots[i - 1].backup
+    }
 
     def deadline_penalty(idx: int):
-        if idx not in penalty_at:
-            return 0.0
-        weight, target = penalty_at[idx]
-        short = np.maximum(target - B, 0.0) + np.maximum(ev_need - E, 0.0)
-        return weight * short
+        out = 0.0
+        if idx in penalty_at:
+            weight, target = penalty_at[idx]
+            out = weight * (np.maximum(target - B, 0.0) + np.maximum(ev_need - E, 0.0))
+        if idx in storm_start_at:
+            out = out + p.shortfall_penalty * np.maximum(b_storm - B, 0.0)
+        return out
 
     terminal = p.terminal_value_per_kwh
     if terminal is None:

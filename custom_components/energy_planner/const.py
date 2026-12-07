@@ -33,6 +33,7 @@ CONF_CHARGER_MAX_A = "charger_max_current"
 CONF_GRID_POWER = "grid_power_entity"
 CONF_SOLAR_POWER = "solar_power_entity"
 CONF_WEATHER = "weather_entity"
+CONF_WEATHER_HOURLY = "weather_hourly_entity"
 CONF_WARNINGS = "warnings_entity"
 
 DEFAULTS = {
@@ -62,6 +63,8 @@ DEFAULTS = {
     CONF_SOLAR_POWER: "sensor.power_sync_solar_power",
     # Its daily forecast says which days have storms.
     CONF_WEATHER: "weather.jimboomba",
+    # Its hourly forecast says when the storm comes, so the battery is kept from then.
+    CONF_WEATHER_HOURLY: "weather.jimboomba_hourly",
     # BOM warnings for the area; a thunderstorm warning makes today a storm day.
     CONF_WARNINGS: "sensor.jimboomba_warnings",
 }

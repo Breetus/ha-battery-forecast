@@ -29,7 +29,8 @@
           "charger_max_current": "Charger maximum current",
           "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)",
           "weather_entity": "Weather entity whose daily forecast marks storm days (no selling, battery kept at the storm backup reserve)",
-          "warnings_entity": "BOM warnings sensor (a thunderstorm warning makes today a storm day)"
+          "warnings_entity": "BOM warnings sensor (a thunderstorm warning makes today a storm day)",
+          "weather_hourly_entity": "Hourly weather entity: on a storm day the battery is kept from an hour before the first storm hour (midday if none)"
         }
       }
     },
@@ -66,7 +67,8 @@
           "charger_max_current": "Charger maximum current",
           "notify_service": "Phone alert service when the plan can't be carried out (e.g. notify.mobile_app_poco_x3_gt)",
           "weather_entity": "Weather entity whose daily forecast marks storm days (no selling, battery kept at the storm backup reserve)",
-          "warnings_entity": "BOM warnings sensor (a thunderstorm warning makes today a storm day)"
+          "warnings_entity": "BOM warnings sensor (a thunderstorm warning makes today a storm day)",
+          "weather_hourly_entity": "Hourly weather entity: on a storm day the battery is kept from an hour before the first storm hour (midday if none)"
         }
       }
     }

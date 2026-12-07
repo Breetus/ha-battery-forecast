@@ -45,6 +45,7 @@ from .const import (
     CONF_SOLAR_POWER,
     CONF_WARNINGS,
     CONF_WEATHER,
+    CONF_WEATHER_HOURLY,
     DEFAULTS,
     DOMAIN,
     MODE_AUTO,
@@ -72,7 +73,6 @@ from .const import (
     SETTING_WEAR,
     SOLAR_BOTH,
     SOLAR_CAUTIOUS,
-    STORM_AUTO,
     STORM_OFF,
     STORM_ON,
     UPDATE_MINUTES,
@@ -167,10 +167,12 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._started_at = dt_util.utcnow()
         # Daily weather forecast, read every STORM_FORECAST_MINUTES.
         self._weather_forecast: list[dict] = []
+        self._weather_hourly: list[dict] = []
         self._weather_at: datetime | None = None
         self._weather_error: str | None = None
         self._storm_alerted: str | None = None  # local date of the last storm alert
         self._storm_today = False
+        self._storm_backup_at: datetime | None = None  # when today's storm backup starts
 
     # ----- configuration -------------------------------------------------
 
@@ -494,45 +496,63 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _reserve_now(self) -> float:
         """The battery reserve, raised to the storm backup reserve on a storm day."""
         reserve = float(self.settings[SETTING_RESERVE])
-        if self._storm_today:
+        if self._storm_backup_at is not None and dt_util.utcnow() >= self._storm_backup_at:
             reserve = max(reserve, float(self.settings[SETTING_STORM_RESERVE]))
         return reserve
 
     async def _read_weather(self, now: datetime) -> None:
-        """Refresh the daily weather forecast (for storm days) when it's due."""
-        entity = str(self.conf(CONF_WEATHER) or "")
-        if not entity or self.settings[SETTING_STORM_MODE] != STORM_AUTO or self.hass.states.get(entity) is None:
+        """Refresh the daily and hourly weather forecasts (for storm days) when due."""
+        if self.settings[SETTING_STORM_MODE] == STORM_OFF:
             return
         if self._weather_at is not None and now - self._weather_at < timedelta(minutes=STORM_FORECAST_MINUTES):
             return
         self._weather_at = now
+        daily = await self._get_forecast(str(self.conf(CONF_WEATHER) or ""), "daily")
+        if daily is not None:
+            self._weather_forecast = daily
+        hourly = await self._get_forecast(str(self.conf(CONF_WEATHER_HOURLY) or ""), "hourly")
+        if hourly is not None:
+            self._weather_hourly = hourly
+
+    async def _get_forecast(self, entity: str, kind: str) -> list[dict] | None:
+        """A weather entity's forecast, or None (keeping the last one) when it can't be read."""
+        if not entity or self.hass.states.get(entity) is None:
+            return None
         try:
             response = await self.hass.services.async_call(
-                "weather", "get_forecasts", {"entity_id": entity, "type": "daily"}, blocking=True, return_response=True
+                "weather", "get_forecasts", {"entity_id": entity, "type": kind}, blocking=True, return_response=True
             )
         except Exception as err:  # noqa: BLE001 - keep the last forecast and try again later
-            self._weather_error = f"{entity} daily forecast: {err}"
-            _LOGGER.warning("Could not read the daily forecast of %s: %s", entity, err)
-            return
+            if kind == "daily":
+                self._weather_error = f"{entity} daily forecast: {err}"
+            _LOGGER.warning("Could not read the %s forecast of %s: %s", kind, entity, err)
+            return None
         forecast = ((response or {}).get(entity) or {}).get("forecast")
         if not isinstance(forecast, list):
-            self._weather_error = f"{entity} returned no daily forecast"
-            return
-        self._weather_forecast, self._weather_error = forecast, None
+            if kind == "daily":
+                self._weather_error = f"{entity} returned no daily forecast"
+            return None
+        if kind == "daily":
+            self._weather_error = None
+        return forecast
 
-    def _storm_days(self, now: datetime, tz) -> dict:
-        """Local dates (with the reason) that count as storm days."""
+    def _storm_days(self, now: datetime, tz) -> tuple[dict, dict]:
+        """Storm days (local date: reason) and when each day's battery backup starts."""
         mode = self.settings[SETTING_STORM_MODE]
+        today = now.astimezone(tz).date()
         if mode == STORM_OFF:
-            return {}
+            return {}, {}
         if mode == STORM_ON:
-            return {now.astimezone(tz).date(): "switched on by you"}
+            return {today: "switched on by you"}, {today: now.astimezone(tz)}
         days = fc.storm_days(self._weather_forecast, tz, float(self.settings[SETTING_STORM_MIN_CHANCE]))
+        days = {d: why for d, why in days.items() if d >= today}
         warnings = self.hass.states.get(str(self.conf(CONF_WARNINGS) or ""))
         warning = fc.storm_warning(warnings.attributes.get("warnings")) if warnings is not None else None
+        now_days = set()
         if warning:
-            days[now.astimezone(tz).date()] = f"BOM warning: {warning}"
-        return days
+            days[today] = f"BOM warning: {warning}"
+            now_days.add(today)
+        return days, fc.storm_backup_from(days, self._weather_hourly, tz, now, now_days)
 
     async def _storm_alert(self, now: datetime, tz, days: dict) -> None:
         """Tell the phone once a day when storm backup starts."""
@@ -543,9 +563,11 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._storm_alerted = today.isoformat()
         reserve = float(self.settings[SETTING_STORM_RESERVE])
+        start = self._storm_backup_at
+        when = "from now" if start is None or start <= now else f"from {dt_util.as_local(start):%H:%M}"
         await self._notify(
             f"Storms forecast today ({days[today]}). No selling to the grid today, and the battery is kept "
-            f"at {reserve:g}% or more as backup for a blackout."
+            f"at {reserve:g}% or more {when} as backup for a blackout."
         )
 
     def _sell_floor_now(self, now: datetime) -> float:
@@ -756,9 +778,11 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         load = await self._load()
         slots = fc.build_slots(now, imports, exports, solar, load, tz, solar_high=solar_high)
         await self._read_weather(now)
-        storm_days = self._storm_days(now, tz)
-        self._storm_today = now.astimezone(tz).date() in storm_days
-        fc.mark_storm_slots(slots, storm_days, tz)
+        storm_days, backup_from = self._storm_days(now, tz)
+        today = now.astimezone(tz).date()
+        self._storm_today = today in storm_days
+        self._storm_backup_at = dt_util.as_utc(backup_from[today]) if today in backup_from else None
+        fc.mark_storm_slots(slots, storm_days, tz, backup_from)
         if slots:
             # At a negative feed-in PowerSync throttles the panels, so a low
             # reading then says nothing about the sun.
@@ -832,6 +856,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "storm_now": self._storm_today,
             "storm_days": {d.isoformat(): why for d, why in sorted(storm_days.items())},
+            "storm_backup_from": {d.isoformat(): t.isoformat() for d, t in sorted(backup_from.items())},
             "storm_reserve_pct": float(self.settings[SETTING_STORM_RESERVE]),
             "storm_source": self.conf(CONF_WEATHER),
             "storm_error": self._weather_error,
