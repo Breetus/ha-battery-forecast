@@ -596,19 +596,17 @@ def _storm_forecast_service(hass, condition="lightning-rainy"):
     )
 
 
-async def test_storm_day_blocks_selling_and_holds_the_backup_reserve(hass):
+async def test_storm_day_blocks_selling(hass):
     weather_calls = _storm_forecast_service(hass)
     notify = async_mock_service(hass, "notify", "mobile_app_poco_x3_gt")
     entry, calls = await _setup(hass)
     assert weather_calls and weather_calls[0].data["type"] == "daily"
     storm = hass.states.get("binary_sensor.energy_planner_storm_backup_active")
     assert storm.state == "on", storm
-    assert storm.attributes["reserve_pct"] == 80.0
     assert hass.states.get("select.energy_planner_storm_backup").state == "Auto (weather forecast)"
-    assert hass.states.get("number.energy_planner_storm_backup_reserve").state == "80.0"
+    assert hass.states.get("number.energy_planner_storm_backup_reserve") is None
 
-    # Battery at 70%, under the storm reserve, and a live feed-in spike: no sale, and
-    # the house doesn't drain the battery.
+    # A live feed-in spike: no sale on a storm day.
     hass.states.async_set("sensor.power_sync_battery_level", "70", {"unit_of_measurement": "%"})
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.energy_planner_mode", "option": "Auto"}, blocking=True

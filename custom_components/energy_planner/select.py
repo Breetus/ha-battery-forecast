@@ -28,7 +28,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             # Auto drives the battery and charger; Plan only just advises.
             SettingSelect(c, SETTING_MODE, "Mode", MODES, "mdi:robot"),
             SettingSelect(c, SETTING_SOLAR_ESTIMATE, "Solar forecast", SOLAR_ESTIMATES, "mdi:weather-partly-cloudy"),
-            # Storm days: no selling, battery kept at the storm backup reserve.
+            # Storm days: no selling; the battery runs the house as usual.
             SettingSelect(c, SETTING_STORM_MODE, "Storm backup", STORM_MODES, "mdi:weather-lightning"),
         ]
     )

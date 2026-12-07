@@ -109,25 +109,19 @@ management from throttling the car.
 
 ## Storm backup
 
-On a day with storms forecast for the area, the planner sells nothing and
-keeps the battery charged for a blackout:
+On a day with storms forecast for the area, the planner sells nothing to the
+grid. Everything else works as usual: it charges the battery to minimise cost,
+and the battery runs the house.
 
 - A storm day is one whose Bureau of Meteorology daily forecast
   (`weather.jimboomba`) is a thunderstorm (lightning or lightning-rainy, or
   storm/thunder in its text) with at least
   `number.energy_planner_storm_minimum_chance_of_rain` (60% by default), or
   today while a BOM thunderstorm warning is out (`sensor.jimboomba_warnings`).
-- No force discharge for the whole local day.
-- The battery is charged to `number.energy_planner_storm_backup_reserve` (80%
-  by default) by the 3 pm peak, sun first, and is at that level when the
-  backup starts: an hour before the day's first storm hour in the hourly
-  forecast (`weather.jimboomba_hourly`), midday when that shows none, or
-  straight away under a warning. From then until midnight the house only uses
-  the battery above the reserve.
 - `select.energy_planner_storm_backup`: Auto (weather forecast), On today, or
   Off. `binary_sensor.energy_planner_storm_backup_active` is on during a storm
-  day; its `storm_days` and `backup_from` attributes list what was found.
-- One phone alert per storm day (in Auto). Forecasts are read every 30 minutes.
+  day; its `storm_days` attribute lists the days found.
+- One phone alert per storm day (in Auto). The forecast is read every 30 minutes.
 
 ## Price spikes
 

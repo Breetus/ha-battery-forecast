@@ -29,7 +29,7 @@ class PlanBlocked(PlannerEntity, BinarySensorEntity):
 
 
 class StormBackup(PlannerEntity, BinarySensorEntity):
-    """On while today is a storm backup day: no selling, battery kept at the storm reserve."""
+    """On while today is a storm day: no selling to the grid."""
 
     _attr_icon = "mdi:weather-lightning"
 
@@ -45,8 +45,6 @@ class StormBackup(PlannerEntity, BinarySensorEntity):
         d = self.coordinator.data or {}
         return {
             "storm_days": d.get("storm_days") or {},
-            "backup_from": d.get("storm_backup_from") or {},
-            "reserve_pct": d.get("storm_reserve_pct"),
             "weather_entity": d.get("storm_source"),
             "forecast_error": d.get("storm_error"),
         }

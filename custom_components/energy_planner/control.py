@@ -60,8 +60,6 @@ class BatteryState:
     soc_pct: float | None = None
     reserve_pct: float | None = None
     sell_floor_pct: float = 0.0  # a sale stops here; normal use carries on below it
-    # Storms are forecast today, so reserve_pct is the storm backup reserve.
-    storm: bool = False
     # PowerSync's own restore left the inverter forced while it shows normal or
     # a hold, so the battery isn't serving the house or taking the spare solar.
     inverter_forced: bool = False
@@ -213,7 +211,7 @@ def decide_battery(step: Step, state: BatteryState, last: LastCommand | None, no
         return BatteryDecision([Command("restore_normal")], status, mode=MODE_NORMAL, target=MODE_NORMAL)
 
     label = {
-        MODE_HOLD: ("Holding at the storm backup reserve" if state.storm else "Holding at the reserve")
+        MODE_HOLD: "Holding at the reserve"
         if at_reserve
         else ("Holding while the car charges" if car_hold else "Holding charge"),
         MODE_CHARGE: f"Charging from grid at {power:g} kW",
