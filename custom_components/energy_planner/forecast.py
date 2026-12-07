@@ -419,6 +419,17 @@ def storm_days(forecast: list[dict], tz, min_chance: float = 0.0) -> dict:
     return days
 
 
+def storm_warning(warnings) -> str | None:
+    """The title of the first thunderstorm warning in a BOM warnings list, or None."""
+    for item in warnings or []:
+        if not isinstance(item, dict):
+            continue
+        text = " ".join(str(item.get(k) or "") for k in ("type", "title", "short_title", "phase"))
+        if _STORM_WORDS.search(text.replace("_", " ")):
+            return str(item.get("title") or item.get("short_title") or item.get("type") or "storm warning")
+    return None
+
+
 def mark_storm_slots(slots: list[Slot], days, tz) -> None:
     """Flag the slots that fall on a storm day (local date)."""
     for slot in slots:

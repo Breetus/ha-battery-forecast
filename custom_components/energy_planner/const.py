@@ -33,6 +33,7 @@ CONF_CHARGER_MAX_A = "charger_max_current"
 CONF_GRID_POWER = "grid_power_entity"
 CONF_SOLAR_POWER = "solar_power_entity"
 CONF_WEATHER = "weather_entity"
+CONF_WARNINGS = "warnings_entity"
 
 DEFAULTS = {
     CONF_BATTERY_SOC: "sensor.power_sync_battery_level",
@@ -61,6 +62,8 @@ DEFAULTS = {
     CONF_SOLAR_POWER: "sensor.power_sync_solar_power",
     # Its daily forecast says which days have storms.
     CONF_WEATHER: "weather.jimboomba",
+    # BOM warnings for the area; a thunderstorm warning makes today a storm day.
+    CONF_WARNINGS: "sensor.jimboomba_warnings",
 }
 
 # Runtime settings, each backed by a number/switch/select/time entity.
@@ -124,7 +127,9 @@ SETTING_DEFAULTS = {
     # this full in case of a blackout.
     SETTING_STORM_MODE: STORM_AUTO,
     SETTING_STORM_RESERVE: 80.0,
-    SETTING_STORM_MIN_CHANCE: 0.0,  # % chance of rain a storm day needs (0: any)
+    # % chance of rain a forecast storm day needs. BOM puts a storm icon on
+    # most summer days with a 50% chance; a warning counts whatever the chance.
+    SETTING_STORM_MIN_CHANCE: 60.0,
 }
 
 # OCPP connector states that mean a car is plugged in

@@ -43,6 +43,7 @@ from .const import (
     CONF_PRICE_ENTITY,
     CONF_SOLAR_ENTITIES,
     CONF_SOLAR_POWER,
+    CONF_WARNINGS,
     CONF_WEATHER,
     DEFAULTS,
     DOMAIN,
@@ -500,7 +501,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _read_weather(self, now: datetime) -> None:
         """Refresh the daily weather forecast (for storm days) when it's due."""
         entity = str(self.conf(CONF_WEATHER) or "")
-        if not entity or self.settings[SETTING_STORM_MODE] != STORM_AUTO:
+        if not entity or self.settings[SETTING_STORM_MODE] != STORM_AUTO or self.hass.states.get(entity) is None:
             return
         if self._weather_at is not None and now - self._weather_at < timedelta(minutes=STORM_FORECAST_MINUTES):
             return
@@ -526,7 +527,12 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return {}
         if mode == STORM_ON:
             return {now.astimezone(tz).date(): "switched on by you"}
-        return fc.storm_days(self._weather_forecast, tz, float(self.settings[SETTING_STORM_MIN_CHANCE]))
+        days = fc.storm_days(self._weather_forecast, tz, float(self.settings[SETTING_STORM_MIN_CHANCE]))
+        warnings = self.hass.states.get(str(self.conf(CONF_WARNINGS) or ""))
+        warning = fc.storm_warning(warnings.attributes.get("warnings")) if warnings is not None else None
+        if warning:
+            days[now.astimezone(tz).date()] = f"BOM warning: {warning}"
+        return days
 
     async def _storm_alert(self, now: datetime, tz, days: dict) -> None:
         """Tell the phone once a day when storm backup starts."""

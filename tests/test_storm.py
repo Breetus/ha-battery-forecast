@@ -1,7 +1,7 @@
 """Storm backup: no sales on storm days, and the battery kept charged for a blackout."""
 from datetime import date, datetime, timedelta
 
-from custom_components.energy_planner.forecast import mark_storm_slots, storm_days
+from custom_components.energy_planner.forecast import mark_storm_slots, storm_days, storm_warning
 from custom_components.energy_planner.planner import MODE_CHARGE, MODE_DISCHARGE, Params, plan
 
 from .helpers import BNE, day_slots
@@ -72,3 +72,9 @@ def test_storm_days_from_conditions_and_text():
 def test_text_without_storm_words_is_ignored():
     forecast = [{"datetime": "2026-12-06T14:00:00+00:00", "condition": "cloudy", "short_text": "Showers. Brainstorming? No."}]
     assert storm_days(forecast, BNE) == {}
+
+
+def test_storm_warning_from_bom_list():
+    assert storm_warning([]) is None
+    assert storm_warning([{"type": "flood_watch", "title": "Flood Watch"}]) is None
+    assert storm_warning([{"type": "severe_thunderstorm_warning", "title": "Severe Thunderstorm Warning"}]) == "Severe Thunderstorm Warning"

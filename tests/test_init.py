@@ -581,6 +581,7 @@ async def test_alerts_when_the_car_is_plugged_in_but_the_charger_is_offline(hass
 def _storm_forecast_service(hass, condition="lightning-rainy"):
     from homeassistant.core import SupportsResponse
 
+    hass.states.async_set("weather.jimboomba", condition)
     today = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
     forecast = [
         {"datetime": (today + timedelta(days=i)).isoformat(), "condition": condition if i == 0 else "sunny", "precipitation_probability": 70}
@@ -651,3 +652,32 @@ async def test_no_storm_without_a_weather_entity_still_plans(hass):
     await _setup(hass)  # weather.get_forecasts doesn't exist here
     assert hass.states.get("binary_sensor.energy_planner_storm_backup_active").state == "off"
     assert hass.states.get("sensor.energy_planner_plan_now") is not None
+
+
+async def test_storm_day_needs_the_minimum_chance_or_a_warning(hass):
+    from homeassistant.core import SupportsResponse
+
+    today = dt_util.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    hass.states.async_set("weather.jimboomba", "lightning-rainy")
+    async_mock_service(
+        hass,
+        "weather",
+        "get_forecasts",
+        response={"weather.jimboomba": {"forecast": [
+            {"datetime": today.isoformat(), "condition": "lightning-rainy", "precipitation_probability": 50}
+        ]}},
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.states.async_set("sensor.jimboomba_warnings", "0", {"warnings": []})
+    entry, _ = await _setup(hass)
+    assert hass.states.get("binary_sensor.energy_planner_storm_backup_active").state == "off"
+    hass.states.async_set(
+        "sensor.jimboomba_warnings",
+        "1",
+        {"warnings": [{"type": "severe_thunderstorm_warning", "title": "Severe Thunderstorm Warning for Logan"}]},
+    )
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    await hass.async_block_till_done()
+    storm = hass.states.get("binary_sensor.energy_planner_storm_backup_active")
+    assert storm.state == "on"
+    assert "Severe Thunderstorm Warning" in next(iter(storm.attributes["storm_days"].values()))
