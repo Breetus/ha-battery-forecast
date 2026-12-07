@@ -679,3 +679,51 @@ async def test_storm_day_needs_the_minimum_chance_or_a_warning(hass):
     storm = hass.states.get("binary_sensor.energy_planner_storm_backup_active")
     assert storm.state == "on"
     assert "Severe Thunderstorm Warning" in next(iter(storm.attributes["storm_days"].values()))
+
+
+async def test_leaves_a_powersync_quick_charge_alone_until_it_ends(hass, freezer):
+    from custom_components.energy_planner.planner import Plan, Step
+
+    entry, _ = await _setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    async_mock_service(hass, "switch", "turn_on")
+    switch_off = async_mock_service(hass, "switch", "turn_off")
+    async_mock_service(hass, "number", "set_value")
+    hass.states.async_set("sensor.charger_status_connector", "Preparing")
+    hass.states.async_set("sensor.power_sync_grid_power", "1000", {"unit_of_measurement": "W"})  # night, no spare solar
+    step = Step(dt_util.now(), 0.5, "normal", 0, 0, 0.0, 0, 0.0, 1.0, 0.2, 0.1, 0, 30, 66, ev_solar=True)
+    coordinator.data["plan"] = Plan([step], 0, None, None, None)
+    coordinator.settings["mode"] = "Auto"
+
+    # PowerSync's quick charge switches the charger on (no user behind the call).
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.charger_charge_control"}, blocking=True)
+    hass.states.async_set("switch.charger_charge_control", "on")
+    hass.states.async_set("sensor.charger_status_connector", "Charging")
+    await hass.async_block_till_done()
+    await coordinator._follow_solar()
+    assert not switch_off
+    assert "PowerSync" in coordinator.data["ev_status"]
+
+    # The quick charge ends: PowerSync switches the charger off.
+    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.charger_charge_control"}, blocking=True)
+    hass.states.async_set("switch.charger_charge_control", "off")
+    await hass.async_block_till_done()
+    await coordinator._follow_solar()
+    assert "PowerSync" in coordinator.data["ev_status"]  # not yet: it may switch straight back on
+    freezer.tick(timedelta(minutes=3))
+    await coordinator._follow_solar()
+    assert coordinator.data["ev_status"] == "Car waiting for spare solar"
+    assert len(switch_off) == 1  # only PowerSync's own
+
+
+async def test_a_powersync_quick_charge_hold_ends_when_the_car_is_unplugged(hass):
+    entry, _ = await _setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    async_mock_service(hass, "switch", "turn_on")
+    hass.states.async_set("sensor.charger_status_connector", "Charging")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.charger_charge_control"}, blocking=True)
+    await hass.async_block_till_done()
+    assert coordinator._ev_external
+    hass.states.async_set("sensor.charger_status_connector", "Available")
+    await hass.async_block_till_done()
+    assert not coordinator._ev_external

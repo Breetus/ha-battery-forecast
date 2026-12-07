@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import EVENT_CALL_SERVICE, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Context, Event, HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -88,6 +88,8 @@ EV_MIN_A = 6
 SUNGROW_DIAGNOSTICS = "sensor.power_sync_sungrow_diagnostics"
 # How often the charger is matched to the spare solar between plans.
 EV_FOLLOW_SECONDS = 30
+# How long another integration must leave the charger off before the planner takes it back.
+EXTERNAL_RELEASE_S = 120
 # How long the inverter may stay forced after PowerSync shows normal before
 # the planner resends the restore. Covers the diagnostics sensor's polling lag.
 INVERTER_STUCK_SECONDS = 150
@@ -143,6 +145,11 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._load_profile_at: datetime | None = None
         self._our_contexts: list[str] = []
         self._ev_manual = False
+        # Another integration (PowerSync's quick charge) switched the charger
+        # on: leave it alone until it switches it off again or the car leaves.
+        self._ev_external = False
+        self._ev_external_off_at: datetime | None = None
+        self._ev_external_since: datetime | None = None
         self._ev_energy_at: datetime | None = None
         self._ev_power_kw = 0.0
         self._unsubs: list = []
@@ -201,6 +208,8 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._unsubs.append(async_track_state_change_event(self.hass, watched, self._charger_changed))
         if status:
             self._unsubs.append(async_track_state_change_event(self.hass, [status], self._connector_changed))
+        if switch:
+            self._unsubs.append(self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._charger_commanded))
         prices = [
             e
             for e in (
@@ -286,10 +295,62 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_update_listeners()
 
     @callback
+    def _charger_commanded(self, event: Event) -> None:
+        """Another integration switching the charger takes over while it runs.
+
+        A person's change is handled by _charger_changed. This catches
+        commands with no user behind them, such as PowerSync's quick EV charge,
+        which the planner would otherwise switch straight back off.
+        """
+        data = event.data
+        if data.get("domain") != "switch" or data.get("service") not in ("turn_on", "turn_off"):
+            return
+        switch = self.conf(CONF_CHARGER_SWITCH)
+        target = (data.get("service_data") or {}).get("entity_id")
+        targets = [target] if isinstance(target, str) else list(target or [])
+        if switch not in targets:
+            return
+        if event.context.id in self._our_contexts or event.context.user_id:
+            return
+        if data["service"] == "turn_on":
+            if not self._ev_external:
+                _LOGGER.info("Charger switched on by another integration; leaving it alone until that stops")
+            self._ev_external, self._ev_external_off_at = True, None
+            self._ev_external_since = dt_util.utcnow()
+        elif self._ev_external:
+            self._ev_external_off_at = dt_util.utcnow()
+        self.async_update_listeners()
+
+    @property
+    def _ev_hands_off(self) -> bool:
+        """The charger is someone else's for now: a person's or another integration's."""
+        return self._ev_manual or self._ev_external
+
+    def _release_external(self, now: datetime) -> bool:
+        """Hand the charger back once the other integration has switched it off for good."""
+        if not self._ev_external:
+            return False
+        off_at = self._ev_external_off_at
+        switch = self.hass.states.get(self.conf(CONF_CHARGER_SWITCH) or "")
+        if switch is not None and switch.state == "off":
+            # Also covers a charge ended some other way (at the charger, or by the car).
+            # Never earlier than the takeover: the switch may not show "on" yet.
+            since = self._ev_external_since or switch.last_changed
+            off_at = max(t for t in (off_at, switch.last_changed, since) if t is not None)
+        elif switch is not None and switch.state == "on":
+            off_at = None
+        if off_at is None or (now - off_at).total_seconds() < EXTERNAL_RELEASE_S:
+            return False
+        _LOGGER.info("Charger left off by the other integration; planner controls it again")
+        self._ev_external, self._ev_external_off_at = False, None
+        return True
+
+    @callback
     def _connector_changed(self, event: Event) -> None:
         new = event.data.get("new_state")
-        if new is not None and new.state not in PLUGGED_STATES and self._ev_manual:
+        if new is not None and new.state not in PLUGGED_STATES:
             self._ev_manual = False
+            self._ev_external, self._ev_external_off_at = False, None
         self.hass.async_create_task(self.async_request_refresh())
 
     @callback
@@ -440,7 +501,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _ev_level_now(self) -> float | None:
         """The level the last plan set for a car that is charging now (0 for spare solar)."""
-        if self._ev_manual or _kw(self.hass.states.get(self.conf(CONF_EV_POWER) or "")) < 1.0:
+        if self._ev_hands_off or _kw(self.hass.states.get(self.conf(CONF_EV_POWER) or "")) < 1.0:
             return None
         previous: Plan | None = (self.data or {}).get("plan")
         step = previous.first if previous else None
@@ -789,7 +850,7 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             import_limit_kw=float(self.settings[SETTING_IMPORT_LIMIT]),
             allow_grid_charge=bool(self.settings[SETTING_ALLOW_GRID_CHARGE]),
             allow_export=bool(self.settings[SETTING_ALLOW_SELL]),
-            ev_connected=self._ev_plugged() and control_ev and not self._ev_manual,
+            ev_connected=self._ev_plugged() and control_ev and not self._ev_hands_off,
             ev_capacity_kwh=float(self.settings[SETTING_EV_CAPACITY]),
             ev_soc_pct=self.ev_soc(),
             ev_efficiency=EV_EFFICIENCY,
@@ -937,9 +998,12 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _drive_ev(self, result: Plan, voltage: float, max_a: int, auto: bool, control_ev: bool) -> str:
         if not control_ev:
             return "EV control off"
+        now = dt_util.utcnow()
         if self._ev_manual:
             return "Charger under manual control until the car is unplugged"
-        now = dt_util.utcnow()
+        self._release_external(now)
+        if self._ev_external:
+            return "Charger started by PowerSync; leaving it alone while it runs"
         switch = self.hass.states.get(self.conf(CONF_CHARGER_SWITCH) or "")
         switch_on = None if switch is None else switch.state == "on"
         spare = self._spare_kw()
@@ -1119,7 +1183,9 @@ class EnergyPlannerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # charger has been switched on for it.
             wants_car = ev.switch_on is True and ev_decision.switch_on is not False
         if control_ev and wants_car and self._ev_plugged():
-            if self._ev_manual:
+            if self._ev_external:
+                pass  # PowerSync is charging the car itself
+            elif self._ev_manual:
                 problems["ev_manual"] = (
                     "The plan wants to charge the car, but the charger was changed by hand, "
                     "so the planner is leaving it alone until the car is unplugged."
