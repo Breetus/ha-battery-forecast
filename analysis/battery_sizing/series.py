@@ -1,0 +1,11 @@
+import pandas as pd, numpy as np
+H=pd.read_pickle('H3.pkl')
+ps_l=H.psm_load+H.ev_kw.where(H.index>=pd.Timestamp('2026-10-19T04:00Z')).fillna(0)
+ps_l=ps_l.where(H.psm_load.notna())
+bal=(H.c_pv+H.c_imp-H.c_exp-H.c_ch+H.c_dis).where(lambda x:(x>0.1)&(x<25))
+L=ps_l.combine_first(H.sg_loadkw).combine_first(bal)
+P=H.c_pv.combine_first(H.psm_pv).combine_first(H.sg_dckw*0.97).clip(lower=0)
+B=H.buy.combine_first(H.buy2); F=H.fit.combine_first(H.fit2)
+S=pd.DataFrame(dict(L=L,P=P,B=B,F=F))
+cov=S.notna().resample('MS').mean(); print(cov.round(2))
+S.to_pickle('S.pkl')
