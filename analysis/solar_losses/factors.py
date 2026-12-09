@@ -15,14 +15,16 @@ R=pd.concat(rows); R['loss']=(R.pot-R.act).clip(lower=0)
 R['am']=R.h<12
 g=R.groupby(['m','h'])
 act=g.act.sum()
+K=float(__import__('os').environ.get('LK','1'))
 def F(mask,share=1.0):
+    share=share*K
     l=R[mask].groupby(['m','h']).loss.sum().reindex(act.index).fillna(0)*share
     return ((act+l)/act).clip(upper=3).fillna(1)
 sc={'all':F(R.s>0),'east_am':F(R.s.isin([1,2])&R.am),'west_pm':F(R.s.isin([3,4])&~R.am),'opt30':F(R.s>0,0.3),'opt50':F(R.s>0,0.5)}
 # unshaded shape per kWp
 cap_tot=sum(caps.values())
-noshade=(act+R.groupby(['m','h']).loss.sum())
-sc['unit_noshade_per_kWp']=(noshade/act).clip(upper=3).fillna(1)/cap_tot   # multiply by actual P to get 1 kWp unshaded
+noshade=(act+R.groupby(['m','h']).loss.sum()*K)
+sc['unit_noshade_per_kWp']=(noshade/act).clip(upper=3).fillna(1)/(cap_tot*K**0) # multiply by actual P to get 1 kWp unshaded
 pd.DataFrame(sc).to_pickle('factors.pkl')
 print({k:round(v,2) for k,v in caps.items()}, 'cap_tot',round(cap_tot,2))
 yr=R.groupby('s')[['pot','act','loss']].sum(); months=R.m.nunique(); print(yr.round(0)); print('months',sorted(R.m.unique()))
